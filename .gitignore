@@ -1,0 +1,10 @@
+node_modules/
+.next/
+out/
+.env
+.env.local
+prisma/dev.db
+prisma/dev.db-journal
+data/baileys-auth/
+*.log
+.DS_Store

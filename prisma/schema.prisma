@@ -1,0 +1,343 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+model Workspace {
+  id                   String    @id @default(cuid())
+  slug                 String    @unique
+  name                 String
+  industry             String    @default("WORKSHOP") // WORKSHOP | CLINIC | GENERAL
+  plan                 String    @default("FREE")     // FREE | PRO | ENTERPRISE
+  active               Boolean   @default(true)
+  onboardingCompleted  Boolean   @default(false)
+  ownerPhone           String?
+  planExpiresAt        DateTime?
+
+  // Cuotas de OpenRouter (descuento atómico mensual)
+  monthlyAiLimit       Int       @default(15)
+  monthlyAiUsed        Int       @default(0)
+  monthlyAiResetAt     DateTime  @default(now())
+
+  // WhatsApp Cloud API oficial de Meta
+  metaPhoneNumberId    String?   @unique
+  metaWabaId           String?
+  metaAccessToken      String?
+  whatsappDisplayPhone String?
+  whatsappConnected    Boolean   @default(false)
+
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  users            User[]
+  businessSettings BusinessSettings?
+  aiConfig         AiConfig?
+  schedules        WorkshopSchedule[]
+  holidays         WorkshopHoliday[]
+  services         Service[]
+  contacts         Contact[]
+  vehicles         Vehicle[]
+  leads            Lead[]
+  conversations    Conversation[]
+  messages         Message[]
+  appointments     Appointment[]
+  aiErrorLogs      AiErrorLog[]
+  aiUsageLogs      AiUsageLog[]
+}
+
+model User {
+  id           String    @id @default(cuid())
+  workspaceId  String?   // null únicamente para SUPER_ADMIN global
+  name         String
+  email        String    @unique
+  passwordHash String
+  role         String    @default("EMPLOYEE") // SUPER_ADMIN | ADMIN | EMPLOYEE
+  isOwner      Boolean   @default(false)
+  active       Boolean   @default(true)
+  avatarColor  String    @default("#4f46e5")
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  workspace     Workspace?     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  conversations Conversation[] @relation("AssignedConversations")
+  messages      Message[]      @relation("SentMessages")
+  leads         Lead[]         @relation("AssignedLeads")
+  appointments  Appointment[]  @relation("AssignedAppointments")
+
+  @@index([workspaceId])
+}
+
+model BusinessSettings {
+  id                        String   @id @default(cuid())
+  workspaceId               String   @unique
+  name                      String   @default("Mi Negocio")
+  address                   String   @default("")
+  phone                     String   @default("")
+  logoUrl                   String?
+  timezone                  String    @default("America/Caracas")
+  currency                  String    @default("USD")
+  showBsEquivalent          Boolean   @default(false)
+  exchangeRateMode          String    @default("BCV") // BCV | CUSTOM
+  customExchangeRate        Float?
+  cachedBcvRate             Float?
+  bcvUpdatedAt              DateTime?
+  maxConcurrentAppointments Int       @default(2)
+  readyNoticeEnabled        Boolean  @default(true)
+  readyNoticeTemplate       String   @default("Hola {nombre}, ya está todo listo en {negocio}. ¡Te esperamos!")
+  reminderEnabled           Boolean  @default(true)
+  reminderTemplate          String   @default("Hola {nombre}, te recordamos tu cita mañana {fecha} a las {hora} en {negocio} para {servicio}. Si necesitas cambiarla, escríbenos por aquí.")
+  reminderHour              Int      @default(10)
+  updatedAt                 DateTime @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+}
+
+model AiConfig {
+  id                String   @id @default(cuid())
+  workspaceId       String   @unique
+  enabled           Boolean  @default(true)
+  model             String   @default("google/gemini-2.5-flash-lite")
+  temperature       Float    @default(0.4)
+  assistantName     String   @default("Lucía")
+  tone              String   @default("Cercano, profesional y claro en español natural latinoamericano")
+  systemPrompt      String   @default("Eres el asistente virtual del negocio. Ayudas a los clientes por WhatsApp a consultar servicios, comprobar disponibilidad y reservar o modificar citas.")
+  instructions      String   @default("- Saluda con amabilidad y ve directo al grano.\n- Confirma siempre servicio, fecha y hora antes de crear la cita.\n- Si el cliente está enfadado o pide hablar con una persona, deriva inmediatamente.")
+  knowledgeBase     String   @default("")
+  faqsJson          String   @default("[]")
+  outOfHoursMessage String   @default("Ahora mismo estamos cerrados, pero puedo dejarte la cita reservada para el próximo hueco disponible.")
+  updatedAt         DateTime @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+}
+
+model WorkshopSchedule {
+  id             String  @id @default(cuid())
+  workspaceId    String
+  dayOfWeek      Int     // 0=Domingo, 1=Lunes ... 6=Sábado
+  isOpen         Boolean @default(true)
+  morningStart   String  @default("09:00")
+  morningEnd     String  @default("14:00")
+  afternoonStart String? @default("16:00")
+  afternoonEnd   String? @default("19:30")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, dayOfWeek])
+  @@index([workspaceId])
+}
+
+model WorkshopHoliday {
+  id          String   @id @default(cuid())
+  workspaceId String
+  date        String   // YYYY-MM-DD
+  name        String
+  createdAt   DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, date])
+  @@index([workspaceId])
+}
+
+model Service {
+  id                 String   @id @default(cuid())
+  workspaceId        String
+  name               String
+  description        String   @default("")
+  durationMinutes    Int      @default(60)
+  priceFrom          Float?
+  requiresAssessment Boolean  @default(false)
+  active             Boolean  @default(true)
+  sortOrder          Int      @default(0)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  workspace    Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  appointments Appointment[]
+
+  @@index([workspaceId])
+  @@index([workspaceId, active, sortOrder])
+}
+
+model Contact {
+  id          String   @id @default(cuid())
+  workspaceId String
+  name        String
+  phone       String
+  whatsappLid String?
+  email       String?
+  tagsJson    String   @default("[]")
+  notes       String   @default("")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  workspace    Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  vehicles     Vehicle[]
+  conversation Conversation?
+  leads        Lead[]
+  appointments Appointment[]
+
+  @@unique([workspaceId, phone])
+  @@index([workspaceId, name])
+  @@index([workspaceId, updatedAt])
+}
+
+model Vehicle {
+  id          String   @id @default(cuid())
+  workspaceId String
+  contactId   String
+  plate       String
+  brand       String
+  model       String
+  year        Int?
+  mileage     Int?
+  notes       String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  workspace    Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  contact      Contact       @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  appointments Appointment[]
+
+  @@index([workspaceId, plate])
+  @@index([contactId])
+}
+
+model Lead {
+  id              String   @id @default(cuid())
+  workspaceId     String
+  contactId       String
+  stage           String   @default("NEW") // NEW | IN_CONVERSATION | QUOTE_SENT | APPOINTMENT_SCHEDULED | WON | LOST
+  serviceInterest String?
+  estimatedValue  Float?
+  assignedToId    String?
+  notes           String?
+  lastActivityAt  DateTime @default(now())
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  workspace  Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  contact    Contact   @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  assignedTo User?     @relation("AssignedLeads", fields: [assignedToId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, stage])
+  @@index([workspaceId, lastActivityAt])
+  @@index([workspaceId, contactId, stage])
+  @@index([contactId])
+}
+
+model Conversation {
+  id                 String    @id @default(cuid())
+  workspaceId        String
+  contactId          String    @unique
+  whatsappWaId       String?   // Número/wa_id de Meta Cloud API
+  status             String    @default("OPEN") // OPEN | RESOLVED
+  aiEnabled          Boolean   @default(true)
+  needsAttention     Boolean   @default(false)
+  attentionReason    String?
+  assignedToId       String?
+  unreadCount        Int       @default(0)
+  firstInboundAt     DateTime?
+  firstResponseAt    DateTime?
+  lastMessageAt      DateTime  @default(now())
+  lastMessagePreview String    @default("")
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  workspace  Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  contact    Contact   @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  assignedTo User?     @relation("AssignedConversations", fields: [assignedToId], references: [id], onDelete: SetNull)
+  messages   Message[]
+
+  @@index([workspaceId, status])
+  @@index([workspaceId, lastMessageAt])
+  @@index([workspaceId, status, needsAttention])
+  @@index([workspaceId, status, lastMessageAt])
+}
+
+model Message {
+  id             String   @id @default(cuid())
+  workspaceId    String
+  conversationId String
+  waMessageId    String?  @unique // wamid de Meta Cloud API (deduplicación)
+  direction      String   // INBOUND | OUTBOUND
+  senderType     String   // CUSTOMER | AI | EMPLOYEE | SYSTEM
+  senderUserId   String?
+  content        String
+  mediaType      String?  // AUDIO | IMAGE | VIDEO | DOCUMENT
+  isInternalNote Boolean  @default(false)
+  status         String   @default("SENT") // PENDING | SENT | DELIVERED | READ | FAILED
+  createdAt      DateTime @default(now())
+
+  workspace    Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  senderUser   User?        @relation("SentMessages", fields: [senderUserId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, conversationId, createdAt])
+  @@index([workspaceId, direction, senderType, isInternalNote])
+  @@index([conversationId, createdAt])
+}
+
+model Appointment {
+  id                String    @id @default(cuid())
+  workspaceId       String
+  contactId         String
+  vehicleId         String?
+  serviceId         String?
+  serviceName       String
+  startTime         DateTime
+  endTime           DateTime
+  durationMinutes   Int       @default(60)
+  assignedToId      String?
+  notes             String?
+  origin            String    @default("MANUAL") // AI | MANUAL
+  status            String    @default("PENDING") // PENDING | CONFIRMED | IN_WORKSHOP | READY_FOR_PICKUP | DELIVERED | NO_SHOW | CANCELLED
+  reminderSentAt    DateTime?
+  readyNoticeSentAt DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  workspace  Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  contact    Contact   @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  vehicle    Vehicle?  @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+  service    Service?  @relation(fields: [serviceId], references: [id], onDelete: SetNull)
+  assignedTo User?     @relation("AssignedAppointments", fields: [assignedToId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, startTime, endTime])
+  @@index([workspaceId, status])
+  @@index([workspaceId, status, startTime])
+  @@index([contactId])
+}
+
+model AiErrorLog {
+  id             String   @id @default(cuid())
+  workspaceId    String
+  conversationId String?
+  errorType      String
+  message        String
+  details        String?
+  createdAt      DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, createdAt])
+}
+
+model AiUsageLog {
+  id               String   @id @default(cuid())
+  workspaceId      String
+  model            String
+  promptTokens     Int      @default(0)
+  completionTokens Int      @default(0)
+  totalTokens      Int      @default(0)
+  createdAt        DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, createdAt])
+}
