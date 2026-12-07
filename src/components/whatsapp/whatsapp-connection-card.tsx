@@ -27,6 +27,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { SUPPORT_WHATSAPP_URL } from "@/lib/constants";
 import { BotWtsLogo } from "@/components/brand/bot-wts-icon";
+import { EvolutionQrCard } from "@/components/whatsapp/evolution-qr-card";
+import { cn } from "@/lib/utils";
 
 interface CloudApiStatus {
   connected: boolean;
@@ -44,6 +46,7 @@ export function WhatsAppConnectionCard({
 }: {
   onConnected?: () => void;
 }) {
+  const [mode, setMode] = useState<"evolution_qr" | "meta_cloud">("evolution_qr");
   const [status, setStatus] = useState<CloudApiStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [phoneNumberId, setPhoneNumberId] = useState("");
@@ -148,17 +151,44 @@ export function WhatsAppConnectionCard({
     }
   }
 
-  if (loading || !status) {
-    return (
-      <Card className="p-6 flex items-center justify-center text-slate-400 gap-2 text-xs">
-        <Loader2 className="h-4 w-4 animate-spin" />
-        Cargando estado de WhatsApp Cloud API...
-      </Card>
-    );
-  }
-
   return (
-    <Card>
+    <div className="space-y-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-xl border border-slate-200 bg-slate-100/80 p-1.5">
+        <button
+          type="button"
+          onClick={() => setMode("evolution_qr")}
+          className={cn(
+            "rounded-lg px-3 py-2 text-xs font-semibold transition-all cursor-pointer text-left sm:text-center",
+            mode === "evolution_qr"
+              ? "bg-white text-[#1A5FAD] shadow-sm ring-1 ring-blue-200/80"
+              : "text-slate-600 hover:text-slate-900"
+          )}
+        >
+          Código QR (Rápido · Recomendado)
+        </button>
+        <button
+          type="button"
+          onClick={() => setMode("meta_cloud")}
+          className={cn(
+            "rounded-lg px-3 py-2 text-xs font-semibold transition-all cursor-pointer text-left sm:text-center",
+            mode === "meta_cloud"
+              ? "bg-white text-[#1A5FAD] shadow-sm ring-1 ring-blue-200/80"
+              : "text-slate-600 hover:text-slate-900"
+          )}
+        >
+          Meta Cloud API (Oficial)
+        </button>
+      </div>
+
+      {mode === "evolution_qr" ? (
+        <EvolutionQrCard onConnected={onConnected} />
+      ) : loading || !status ? (
+        <Card className="p-6 flex items-center justify-center text-slate-400 gap-2 text-xs">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          Cargando estado de WhatsApp Cloud API...
+        </Card>
+      ) : (
+        <Card>
       <CardHeader className="flex flex-row items-center justify-between gap-4">
         <div>
           <CardTitle className="text-base">WhatsApp Cloud API oficial (Meta)</CardTitle>
@@ -466,5 +496,7 @@ export function WhatsAppConnectionCard({
         </form>
       </CardContent>
     </Card>
+      )}
+    </div>
   );
 }

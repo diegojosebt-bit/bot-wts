@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { prisma } from "@/lib/prisma";
 import { normalizePhone } from "@/lib/utils";
+import { sendEvolutionSafeText } from "./evolution-sender";
 
 const META_GRAPH_VERSION = "v21.0";
 const META_GRAPH_BASE = `https://graph.facebook.com/${META_GRAPH_VERSION}`;
@@ -154,23 +155,51 @@ export async function markCloudApiMessageAsRead(params: {
 export async function sendWorkspaceWhatsAppText(
   workspaceId: string,
   to: string,
-  text: string
+  text: string,
+  options?: { bypassReactiveWindowForSelfTest?: boolean }
 ): Promise<{ sent: boolean; waMessageId?: string; error?: string }> {
   const workspace = await prisma.workspace.findUnique({
     where: { id: workspaceId },
     select: {
+      connectionType: true,
       whatsappConnected: true,
+      qrStatus: true,
+      evolutionInstanceName: true,
       metaPhoneNumberId: true,
       metaAccessToken: true,
     },
   });
 
+  if (!workspace) {
+    return { sent: false, error: "Espacio de negocio no encontrado" };
+  }
+
+  // Enrutamiento automático a Evolution API v2 (Código QR) con protecciones anti-baneo
   if (
-    !workspace?.whatsappConnected ||
+    workspace.connectionType === "evolution_qr" &&
+    workspace.evolutionInstanceName &&
+    workspace.qrStatus === "connected"
+  ) {
+    const evoResult = await sendEvolutionSafeText({
+      workspaceId,
+      to,
+      text,
+      bypassReactiveWindowForSelfTest: options?.bypassReactiveWindowForSelfTest,
+    });
+    return {
+      sent: evoResult.sent,
+      waMessageId: evoResult.waMessageId,
+      error: evoResult.error,
+    };
+  }
+
+  // Respaldo / modo oficial Meta Cloud API
+  if (
+    !workspace.whatsappConnected ||
     !workspace.metaPhoneNumberId ||
     !workspace.metaAccessToken
   ) {
-    return { sent: false, error: "WhatsApp Cloud API no está conectado en este espacio" };
+    return { sent: false, error: "WhatsApp no está conectado en este espacio" };
   }
 
   return sendCloudApiText({

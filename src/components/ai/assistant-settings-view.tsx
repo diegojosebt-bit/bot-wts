@@ -371,32 +371,40 @@ export function AssistantSettingsView() {
       </div>
 
       <Tabs defaultValue="whatsapp">
-        <TabsList className="w-full justify-start overflow-x-auto flex-nowrap">
-          <TabsTrigger value="whatsapp" className="shrink-0">
-            <QrCode className="h-3.5 w-3.5" /> WhatsApp
+        <TabsList className="grid grid-cols-2 sm:flex sm:flex-wrap w-full gap-1.5 p-1.5">
+          <TabsTrigger value="whatsapp" className="justify-start sm:justify-center min-h-10 sm:min-h-8 px-2.5 sm:px-3">
+            <QrCode className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">WhatsApp</span>
           </TabsTrigger>
-          <TabsTrigger value="personalidad" className="shrink-0">
-            <Sparkles className="h-3.5 w-3.5" /> Personalidad
+          <TabsTrigger value="personalidad" className="justify-start sm:justify-center min-h-10 sm:min-h-8 px-2.5 sm:px-3">
+            <Sparkles className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Personalidad</span>
           </TabsTrigger>
-          <TabsTrigger value="instrucciones" className="shrink-0">
-            <FileText className="h-3.5 w-3.5" /> Instrucciones
+          <TabsTrigger value="instrucciones" className="justify-start sm:justify-center min-h-10 sm:min-h-8 px-2.5 sm:px-3">
+            <FileText className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Instrucciones</span>
           </TabsTrigger>
-          <TabsTrigger value="servicios" className="shrink-0">
-            <Wrench className="h-3.5 w-3.5" /> Servicios ({services.length})
+          <TabsTrigger value="servicios" className="justify-start sm:justify-center min-h-10 sm:min-h-8 px-2.5 sm:px-3">
+            <Wrench className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Servicios ({services.length})</span>
           </TabsTrigger>
-          <TabsTrigger value="horario" className="shrink-0">
-            <Clock className="h-3.5 w-3.5" /> Horario y capacidad
+          <TabsTrigger value="horario" className="justify-start sm:justify-center min-h-10 sm:min-h-8 px-2.5 sm:px-3">
+            <Clock className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Horario y capacidad</span>
           </TabsTrigger>
-          <TabsTrigger value="conocimiento" className="shrink-0">
-            <BookOpen className="h-3.5 w-3.5" /> Conocimiento
+          <TabsTrigger value="conocimiento" className="justify-start sm:justify-center min-h-10 sm:min-h-8 px-2.5 sm:px-3">
+            <BookOpen className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Conocimiento</span>
           </TabsTrigger>
-          <TabsTrigger value="probar" className="shrink-0">
-            <BotWtsLogo size={15} /> Probar asistente
+          <TabsTrigger value="probar" className="justify-start sm:justify-center min-h-10 sm:min-h-8 px-2.5 sm:px-3">
+            <BotWtsLogo size={15} />
+            <span className="truncate">Probar asistente</span>
           </TabsTrigger>
-          <TabsTrigger value="errores" className="shrink-0">
-            <AlertTriangle className="h-3.5 w-3.5" /> Errores
+          <TabsTrigger value="errores" className="justify-start sm:justify-center min-h-10 sm:min-h-8 px-2.5 sm:px-3">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Errores</span>
             {errorLogs.length > 0 && (
-              <span className="ml-1 rounded-full bg-rose-100 text-rose-700 px-1.5 text-[10px] font-bold">
+              <span className="ml-auto sm:ml-1 rounded-full bg-rose-100 text-rose-700 px-1.5 text-[10px] font-bold shrink-0">
                 {errorLogs.length}
               </span>
             )}

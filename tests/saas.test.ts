@@ -21,6 +21,13 @@ import { reserveAiQuota, refundAiQuota } from "@/lib/ai-quota";
 import { checkRateLimit, clearRateLimitStore } from "@/lib/rate-limit";
 import { formatCurrency, formatPhoneDisplay, getZonedDateKey, normalizePhone } from "@/lib/utils";
 import { formatBsAmount, getEffectiveExchangeRate } from "@/lib/exchange-rate";
+import {
+  calculateTypingDelayMs,
+  containsBlockedShortUrl,
+  sanitizeAntiBanText,
+  splitIntoNaturalChunks,
+} from "@/lib/whatsapp/evolution-sender";
+import { buildEvolutionInstanceName } from "@/lib/whatsapp/evolution-types";
 
 describe("1. Meta Cloud API Webhook HMAC-SHA256 Signature", () => {
   const originalSecret = process.env.META_APP_SECRET;
@@ -518,5 +525,48 @@ describe("11. Performance Optimization & Server-Side Pagination", () => {
     expect(resetApi).toContain("MAX_RESET_ATTEMPTS");
     expect(resetApi).toContain("hashPassword");
     expect(middlewareSrc).toContain('"/restablecer-clave"');
+  });
+});
+
+describe("12. Evolution API v2 (Multi-Tenant QR & Anti-Ban Protections)", () => {
+  it("builds deterministic isolated instance names per business", () => {
+    expect(buildEvolutionInstanceName("ws_abc123")).toBe("botwts_ws_abc123");
+    expect(buildEvolutionInstanceName("ws bad/id!")).toBe("botwts_wsbadid");
+  });
+
+  it("enforces dynamic human typing delay between 2.0s and 4.5s", () => {
+    expect(calculateTypingDelayMs("Hola")).toBeGreaterThanOrEqual(2000);
+    expect(calculateTypingDelayMs("Hola")).toBeLessThanOrEqual(4500);
+    expect(calculateTypingDelayMs("x".repeat(800))).toBe(4500);
+  });
+
+  it("splits long responses (>450 chars) naturally into at most 2 chunks", () => {
+    const shortMsg = "Hola, sí tenemos disponibilidad mañana a las 10:00 AM.";
+    expect(splitIntoNaturalChunks(shortMsg)).toHaveLength(1);
+
+    const longMsg = `${"Primer párrafo explicando el servicio con detalle. ".repeat(6)}\n\n${"Segundo párrafo con horarios disponibles y precio estimado. ".repeat(6)}`;
+    const chunks = splitIntoNaturalChunks(longMsg, 450);
+    expect(chunks.length).toBe(2);
+    expect(chunks[0].length).toBeLessThanOrEqual(450);
+  });
+
+  it("detects and sanitizes suspicious shortened URLs (bit.ly / tinyurl)", () => {
+    const risky = "Mira nuestra oferta en https://bit.ly/promo123 o https://tinyurl.com/abc";
+    expect(containsBlockedShortUrl(risky)).toBe(true);
+    const cleaned = sanitizeAntiBanText(risky);
+    expect(cleaned).not.toContain("bit.ly");
+    expect(cleaned).not.toContain("tinyurl.com");
+  });
+
+  it("enforces anti-ban filters in Evolution webhook (fromMe, @g.us, status@broadcast, >60s)", () => {
+    const webhookSrc = fs.readFileSync(
+      path.join(process.cwd(), "src/app/api/webhooks/evolution/route.ts"),
+      "utf8"
+    );
+    expect(webhookSrc).toContain("key.fromMe === true");
+    expect(webhookSrc).toContain('remoteJid.endsWith("@g.us")');
+    expect(webhookSrc).toContain('remoteJid === "status@broadcast"');
+    expect(webhookSrc).toContain("MAX_MESSAGE_AGE_SECONDS");
+    expect(webhookSrc).toContain("evolutionInstanceName: instanceName");
   });
 });

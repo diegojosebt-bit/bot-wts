@@ -23,19 +23,21 @@ export async function POST(request: Request) {
 
     const ws = await prisma.workspace.findUnique({
       where: { id: workspaceId },
-      select: { name: true, whatsappConnected: true },
+      select: { name: true, whatsappConnected: true, qrStatus: true },
     });
 
-    if (!ws?.whatsappConnected) {
+    if (!ws?.whatsappConnected && ws?.qrStatus !== "connected") {
       return NextResponse.json(
-        { error: "Primero debes verificar y conectar WhatsApp Cloud API" },
+        { error: "Primero debes conectar tu WhatsApp por Código QR o Meta Cloud API" },
         { status: 400 }
       );
     }
 
     const normalizedTo = normalizePhone(parsed.data.to);
     const text = `¡Hola! Tu asistente BOT WTS de ${ws.name} ya está conectado y listo para atender clientes.`;
-    const result = await sendWorkspaceWhatsAppText(workspaceId, normalizedTo, text);
+    const result = await sendWorkspaceWhatsAppText(workspaceId, normalizedTo, text, {
+      bypassReactiveWindowForSelfTest: true,
+    });
 
     if (!result.sent) {
       return NextResponse.json(

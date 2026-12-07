@@ -52,6 +52,7 @@ export async function POST(request: Request) {
     const updated = await prisma.workspace.update({
       where: { id: workspaceId },
       data: {
+        connectionType: "meta_cloud",
         metaPhoneNumberId: phoneNumberId,
         metaWabaId: wabaId,
         metaAccessToken: accessToken,

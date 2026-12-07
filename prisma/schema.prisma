@@ -25,11 +25,22 @@ model Workspace {
   monthlyAiResetAt     DateTime  @default(now())
 
   // WhatsApp Cloud API oficial de Meta
-  metaPhoneNumberId    String?   @unique
-  metaWabaId           String?
-  metaAccessToken      String?
-  whatsappDisplayPhone String?
-  whatsappConnected    Boolean   @default(false)
+  metaPhoneNumberId     String?   @unique
+  metaWabaId            String?
+  metaAccessToken       String?
+  whatsappDisplayPhone  String?
+  whatsappConnected     Boolean   @default(false)
+
+  // WhatsApp QR multi-instancia (Evolution API v2 / Baileys)
+  connectionType        String    @default("evolution_qr") @map("connection_type") // meta_cloud | evolution_qr
+  evolutionServerUrl    String?   @map("evolution_server_url")
+  evolutionApiKey       String?   @map("evolution_api_key")
+  evolutionInstanceName String?   @unique @map("evolution_instance_name")
+  qrStatus              String    @default("disconnected") @map("qr_status") // disconnected | connecting | connected | banned_risk
+  connectedPhone        String?   @map("connected_phone")
+  lastMessageSentAt     DateTime? @map("last_message_sent_at")
+  dailyOutboundCount    Int       @default(0) @map("daily_outbound_count")
+  dailyOutboundResetAt  DateTime? @map("daily_outbound_reset_at")
 
   createdAt            DateTime  @default(now())
   updatedAt            DateTime  @updatedAt
