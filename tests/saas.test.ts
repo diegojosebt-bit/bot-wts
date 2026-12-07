@@ -485,4 +485,15 @@ describe("11. Performance Optimization & Server-Side Pagination", () => {
     expect(convsApi).toContain("hasMore");
     expect(superAdminApi).toContain("totalPages");
   });
+
+  it("protects SuperAdmin workspace deletion with role check and transaction", () => {
+    const deleteApi = fs.readFileSync(
+      path.join(process.cwd(), "src/app/api/superadmin/workspaces/[id]/route.ts"),
+      "utf8"
+    );
+    expect(deleteApi).toContain('user.role !== "SUPER_ADMIN"');
+    expect(deleteApi).toContain("prisma.$transaction");
+    expect(deleteApi).toContain('role: { not: "SUPER_ADMIN" }');
+    expect(deleteApi).toContain("tx.workspace.delete");
+  });
 });

@@ -11,12 +11,22 @@ import {
   Loader2,
   RotateCcw,
   ShieldCheck,
+  Trash2,
+  AlertTriangle,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   FALLBACK_AI_MODEL,
   FIXED_AI_TEMPERATURE,
@@ -70,6 +80,9 @@ export function SuperAdminView() {
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
+  const [deleteTarget, setDeleteTarget] = useState<WorkspaceRow | null>(null);
+  const [confirmText, setConfirmText] = useState("");
+  const [deleting, setDeleting] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -111,6 +124,44 @@ export function SuperAdminView() {
       load();
     } else {
       toast.error("No se pudo actualizar el negocio");
+    }
+  }
+
+  function openDeleteModal(w: WorkspaceRow) {
+    setDeleteTarget(w);
+    setConfirmText("");
+  }
+
+  const canConfirmDelete = Boolean(
+    deleteTarget &&
+      (confirmText.trim().toUpperCase() === "ELIMINAR" ||
+        confirmText.trim().toLowerCase() === deleteTarget.name.trim().toLowerCase())
+  );
+
+  async function handleConfirmDelete(e: React.FormEvent) {
+    e.preventDefault();
+    if (!deleteTarget || !canConfirmDelete || deleting) return;
+    setDeleting(true);
+    try {
+      const res = await fetch(`/api/superadmin/workspaces/${deleteTarget.id}`, {
+        method: "DELETE",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data.error || "No se pudo eliminar la empresa");
+        return;
+      }
+      const deletedName = deleteTarget.name;
+      setDeleteTarget(null);
+      setConfirmText("");
+      toast.success(`Empresa "${deletedName}" eliminada permanentemente`);
+      if (workspaces.length === 1 && page > 1) {
+        setPage((p) => p - 1);
+      } else {
+        load();
+      }
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -310,6 +361,19 @@ export function SuperAdminView() {
                       }
                     />
                   </div>
+
+                  {/* Delete workspace */}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="h-8 px-2.5 text-xs text-rose-600 hover:text-rose-700 hover:bg-rose-50 border border-rose-200/70"
+                    onClick={() => openDeleteModal(w)}
+                    title={`Eliminar ${w.name}`}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Eliminar
+                  </Button>
                 </div>
               </div>
             ))}
@@ -347,6 +411,98 @@ export function SuperAdminView() {
           </div>
         )}
       </Card>
+
+      {/* Modal de confirmación de eliminación permanente */}
+      <Dialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => {
+          if (!open && !deleting) {
+            setDeleteTarget(null);
+            setConfirmText("");
+          }
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-rose-700">
+              <AlertTriangle className="h-5 w-5 text-rose-600 shrink-0" />
+              Eliminar empresa permanentemente
+            </DialogTitle>
+            <DialogDescription>
+              Esta acción no se puede deshacer. Se eliminarán todos los datos asociados a{" "}
+              <strong className="text-slate-900">{deleteTarget?.name}</strong>.
+            </DialogDescription>
+          </DialogHeader>
+
+          {deleteTarget && (
+            <form onSubmit={handleConfirmDelete} className="space-y-4">
+              <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-3.5 space-y-2 text-xs text-rose-900">
+                <div className="font-semibold">Datos que se borrarán de forma irreversible:</div>
+                <ul className="grid grid-cols-2 gap-1.5 text-rose-800">
+                  <li>
+                    • <strong>{deleteTarget.counts.users}</strong> usuario(s)
+                  </li>
+                  <li>
+                    • <strong>{deleteTarget.counts.contacts}</strong> contacto(s)
+                  </li>
+                  <li>
+                    • <strong>{deleteTarget.counts.conversations}</strong> conversación(es)
+                  </li>
+                  <li>
+                    • <strong>{deleteTarget.counts.appointments}</strong> cita(s)
+                  </li>
+                </ul>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="confirm-delete-workspace" className="text-xs">
+                  Escribe <strong>ELIMINAR</strong> o el nombre exacto de la empresa (
+                  <strong>{deleteTarget.name}</strong>) para confirmar:
+                </Label>
+                <Input
+                  id="confirm-delete-workspace"
+                  value={confirmText}
+                  onChange={(e) => setConfirmText(e.target.value)}
+                  placeholder="ELIMINAR"
+                  autoComplete="off"
+                  disabled={deleting}
+                />
+              </div>
+
+              <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={deleting}
+                  onClick={() => {
+                    setDeleteTarget(null);
+                    setConfirmText("");
+                  }}
+                >
+                  Cancelar
+                </Button>
+                <Button
+                  type="submit"
+                  variant="destructive"
+                  disabled={!canConfirmDelete || deleting}
+                >
+                  {deleting ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Eliminando...
+                    </>
+                  ) : (
+                    <>
+                      <Trash2 className="h-4 w-4" />
+                      Eliminar permanentemente
+                    </>
+                  )}
+                </Button>
+              </div>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

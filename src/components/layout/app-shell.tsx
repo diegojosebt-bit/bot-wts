@@ -19,6 +19,7 @@ import {
   X,
   Sparkles,
   CreditCard,
+  Crown,
 } from "lucide-react";
 import { cn, getInitials } from "@/lib/utils";
 import {
@@ -128,23 +129,26 @@ export function AppShell({
       <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-6">
         {user.role === "SUPER_ADMIN" && (
           <div className="space-y-1">
-            <div className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-indigo-500">
+            <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[#2563EB]">
               Plataforma SaaS
             </div>
             <Link
               href="/superadmin"
               onClick={() => setMobileOpen(false)}
               className={cn(
-                "flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors",
+                "relative flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm transition-all duration-150",
                 isActive("/superadmin")
-                  ? "bg-indigo-50 text-indigo-700"
-                  : "text-slate-600 hover:bg-slate-100/80 hover:text-slate-900"
+                  ? "bg-gradient-to-r from-blue-50/95 to-indigo-50/70 text-[#1A5FAD] font-semibold ring-1 ring-inset ring-blue-200/80 shadow-sm"
+                  : "font-medium text-slate-600 hover:bg-slate-100/90 hover:text-slate-900 hover:shadow-xs"
               )}
             >
+              {isActive("/superadmin") && (
+                <span className="absolute left-0 top-1/2 -translate-y-1/2 h-5 w-1 rounded-r-full bg-[#2563EB]" />
+              )}
               <ShieldCheck
                 className={cn(
-                  "h-4 w-4",
-                  isActive("/superadmin") ? "text-indigo-600" : "text-slate-400"
+                  "h-4 w-4 transition-colors",
+                  isActive("/superadmin") ? "text-[#2563EB]" : "text-slate-400"
                 )}
               />
               Super Admin
@@ -155,7 +159,7 @@ export function AppShell({
         {hasWorkspace && (
           <>
             <div className="space-y-1">
-              <div className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                 Operaciones
               </div>
               {MAIN_NAV.map((item) => {
@@ -168,23 +172,26 @@ export function AppShell({
                     href={item.href}
                     onClick={() => setMobileOpen(false)}
                     className={cn(
-                      "flex items-center justify-between rounded-lg px-2.5 py-2 text-sm font-medium transition-colors",
+                      "relative flex items-center justify-between rounded-xl px-3 py-2 text-sm transition-all duration-150",
                       active
-                        ? "bg-indigo-50 text-indigo-700"
-                        : "text-slate-600 hover:bg-slate-100/80 hover:text-slate-900"
+                        ? "bg-gradient-to-r from-blue-50/95 to-indigo-50/70 text-[#1A5FAD] font-semibold ring-1 ring-inset ring-blue-200/80 shadow-sm"
+                        : "font-medium text-slate-600 hover:bg-slate-100/90 hover:text-slate-900 hover:shadow-xs"
                     )}
                   >
+                    {active && (
+                      <span className="absolute left-0 top-1/2 -translate-y-1/2 h-5 w-1 rounded-r-full bg-[#2563EB]" />
+                    )}
                     <span className="flex items-center gap-2.5">
                       <Icon
                         className={cn(
-                          "h-4 w-4",
-                          active ? "text-indigo-600" : "text-slate-400"
+                          "h-4 w-4 transition-colors",
+                          active ? "text-[#2563EB]" : "text-slate-400"
                         )}
                       />
                       {item.label}
                     </span>
                     {totalBadge > 0 && (
-                      <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-indigo-600 px-1.5 text-[11px] font-semibold text-white">
+                      <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[#2563EB] px-1.5 text-[11px] font-semibold text-white shadow-xs">
                         {totalBadge}
                       </span>
                     )}
@@ -195,7 +202,7 @@ export function AppShell({
 
             {(user.role === "ADMIN" || user.role === "SUPER_ADMIN") && (
               <div className="space-y-1">
-                <div className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                   Administración
                 </div>
                 {ADMIN_NAV.map((item) => {
@@ -207,16 +214,19 @@ export function AppShell({
                       href={item.href}
                       onClick={() => setMobileOpen(false)}
                       className={cn(
-                        "flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors",
+                        "relative flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm transition-all duration-150",
                         active
-                          ? "bg-indigo-50 text-indigo-700"
-                          : "text-slate-600 hover:bg-slate-100/80 hover:text-slate-900"
+                          ? "bg-gradient-to-r from-blue-50/95 to-indigo-50/70 text-[#1A5FAD] font-semibold ring-1 ring-inset ring-blue-200/80 shadow-sm"
+                          : "font-medium text-slate-600 hover:bg-slate-100/90 hover:text-slate-900 hover:shadow-xs"
                       )}
                     >
+                      {active && (
+                        <span className="absolute left-0 top-1/2 -translate-y-1/2 h-5 w-1 rounded-r-full bg-[#2563EB]" />
+                      )}
                       <Icon
                         className={cn(
-                          "h-4 w-4",
-                          active ? "text-indigo-600" : "text-slate-400"
+                          "h-4 w-4 transition-colors",
+                          active ? "text-[#2563EB]" : "text-slate-400"
                         )}
                       />
                       {item.label}
@@ -229,7 +239,7 @@ export function AppShell({
                     setMobileOpen(false);
                     setPlansOpen(true);
                   }}
-                  className="w-full flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100/80 hover:text-slate-900 transition-colors cursor-pointer"
+                  className="w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-slate-600 transition-all duration-150 hover:bg-slate-100/90 hover:text-slate-900 hover:shadow-xs cursor-pointer"
                 >
                   <CreditCard className="h-4 w-4 text-slate-400" />
                   Planes y precios
@@ -366,14 +376,9 @@ export function AppShell({
               <button
                 type="button"
                 onClick={() => setPlansOpen(true)}
-                className={cn(
-                  "inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 min-h-9 sm:min-h-8 text-xs font-semibold transition-colors shrink-0 cursor-pointer w-full sm:w-auto",
-                  expired
-                    ? "bg-rose-600 text-white hover:bg-rose-700"
-                    : "bg-blue-600 text-white hover:bg-blue-700"
-                )}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg px-3.5 py-1.5 min-h-9 sm:min-h-8 text-xs font-semibold text-white bg-gradient-to-r from-emerald-600 to-emerald-500 hover:from-emerald-500 hover:to-emerald-600 shadow-md shadow-emerald-600/20 ring-1 ring-emerald-400/30 transition-all duration-150 shrink-0 cursor-pointer w-full sm:w-auto"
               >
-                <BotWtsLogo size={15} variant="mono" />
+                <Crown className="h-3.5 w-3.5 shrink-0" />
                 Activar Plan
               </button>
             </div>

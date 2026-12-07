@@ -475,63 +475,108 @@ export function CalendarView({
           </div>
         </Card>
       ) : view === "week" ? (
-        <div className="grid grid-cols-1 md:grid-cols-7 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-7 gap-2.5">
           {weekDays.map((day, idx) => {
             const key = toDateKeyLocal(day);
             const isToday = key === todayKey;
             const dayAppts = apptsByDate(key);
+
+            const statusBorderMap: Record<AppointmentStatus, string> = {
+              CONFIRMED: "border-l-[#2563EB]",
+              PENDING: "border-l-amber-500",
+              IN_WORKSHOP: "border-l-indigo-500",
+              READY_FOR_PICKUP: "border-l-emerald-500",
+              DELIVERED: "border-l-emerald-600",
+              NO_SHOW: "border-l-orange-500",
+              CANCELLED: "border-l-rose-500",
+            };
+
             return (
               <Card
                 key={key}
                 className={cn(
-                  "flex flex-col min-h-[340px]",
-                  isToday && "ring-2 ring-indigo-500/40 border-indigo-300"
+                  "flex flex-col min-w-0 min-h-[420px] overflow-hidden transition-shadow",
+                  isToday
+                    ? "ring-2 ring-blue-500/30 border-blue-300 bg-blue-50/15 shadow-sm"
+                    : "border-slate-200/90 bg-white"
                 )}
               >
-                <div className="p-2.5 border-b border-slate-100 flex items-center justify-between">
-                  <div>
-                    <div className="text-[11px] font-semibold uppercase text-slate-400">
-                      {WEEKDAYS_ES[idx]}
-                    </div>
-                    <div
+                <div
+                  className={cn(
+                    "px-2.5 py-2.5 border-b flex items-center justify-between gap-1.5",
+                    isToday ? "border-blue-100 bg-blue-50/50" : "border-slate-100 bg-slate-50/60"
+                  )}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
                       className={cn(
-                        "text-sm font-bold",
-                        isToday ? "text-indigo-600" : "text-slate-900"
+                        "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold",
+                        isToday
+                          ? "bg-[#2563EB] text-white shadow-xs"
+                          : "bg-white text-slate-800 border border-slate-200"
                       )}
                     >
                       {day.getDate()}
+                    </span>
+                    <div className="min-w-0">
+                      <div
+                        className={cn(
+                          "text-[11px] font-bold uppercase tracking-wide truncate",
+                          isToday ? "text-[#1A5FAD]" : "text-slate-600"
+                        )}
+                      >
+                        {WEEKDAYS_ES[idx]}
+                      </div>
+                      <div className="text-[10px] text-slate-400 truncate">
+                        {dayAppts.length === 0
+                          ? "Libre"
+                          : dayAppts.length === 1
+                            ? "1 cita"
+                            : `${dayAppts.length} citas`}
+                      </div>
                     </div>
                   </div>
                   <button
                     type="button"
                     onClick={() => openCreateModal(key)}
-                    className="rounded-md p-1 text-slate-400 hover:bg-indigo-50 hover:text-indigo-600 cursor-pointer"
+                    className="rounded-lg p-1.5 text-slate-400 hover:bg-blue-50 hover:text-[#2563EB] transition-colors cursor-pointer shrink-0"
                     title="Añadir cita este día"
+                    aria-label={`Añadir cita el ${WEEKDAYS_ES[idx]} ${day.getDate()}`}
                   >
-                    <Plus className="h-4 w-4" />
+                    <Plus className="h-3.5 w-3.5" />
                   </button>
                 </div>
-                <div className="p-2 space-y-2 flex-1">
+
+                <div className="p-2 space-y-2 flex-1 flex flex-col min-w-0">
                   {dayAppts.length === 0 ? (
-                    <div className="text-[11px] text-slate-400 text-center py-6">
-                      Sin citas
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => openCreateModal(key)}
+                      className="flex-1 min-h-[120px] rounded-xl border border-dashed border-slate-200/90 hover:border-blue-300 hover:bg-blue-50/20 flex flex-col items-center justify-center gap-1 text-[11px] text-slate-400 hover:text-[#2563EB] transition-colors cursor-pointer p-3 text-center"
+                    >
+                      <span>Sin citas</span>
+                      <span className="text-[10px] opacity-75">+ Agendar</span>
+                    </button>
                   ) : (
                     dayAppts.map((a) => {
                       const st = APPOINTMENT_STATUS_MAP[a.status];
+                      const leftBorder = statusBorderMap[a.status] || "border-l-slate-300";
                       return (
                         <button
                           key={a.id}
                           type="button"
                           onClick={() => openEditModal(a)}
-                          className="w-full text-left rounded-lg border border-slate-200 bg-white hover:border-indigo-300 p-2 space-y-1 transition-all shadow-2xs cursor-pointer"
+                          className={cn(
+                            "w-full min-w-0 text-left rounded-lg border border-slate-200/90 border-l-[3px] bg-white hover:border-blue-300 hover:shadow-sm p-2.5 space-y-1.5 transition-all cursor-pointer",
+                            leftBorder
+                          )}
                         >
                           <div className="flex items-center justify-between gap-1">
-                            <span className="text-xs font-bold text-indigo-700">
+                            <span className="inline-flex items-center rounded-md bg-blue-50 px-1.5 py-0.5 text-[11px] font-bold text-[#1A5FAD] shrink-0">
                               {formatTimeES(a.startTime)}
                             </span>
                             {a.origin === "AI" && (
-                              <Badge variant="default" className="text-[9px] px-1.5 py-0">
+                              <Badge variant="default" className="text-[9px] px-1.5 py-0 shrink-0">
                                 <Bot className="h-2.5 w-2.5" /> IA
                               </Badge>
                             )}
@@ -539,23 +584,25 @@ export function CalendarView({
                           <div className="text-xs font-semibold text-slate-900 truncate">
                             {a.contact.name}
                           </div>
-                          <div className="text-[11px] text-slate-500 truncate">
+                          <div className="text-[11px] text-slate-600 truncate">
                             {a.serviceName}
                           </div>
                           {a.vehicle && (
-                            <div className="text-[10px] font-mono text-slate-500">
-                              {a.vehicle.plate}
+                            <div className="text-[10px] font-mono text-slate-500 truncate">
+                              {a.vehicle.plate} · {a.vehicle.brand}
                             </div>
                           )}
                           {st && (
-                            <span
-                              className={cn(
-                                "inline-block rounded-full border px-1.5 py-0 text-[9px] font-medium",
-                                st.color
-                              )}
-                            >
-                              {st.label}
-                            </span>
+                            <div className="pt-0.5">
+                              <span
+                                className={cn(
+                                  "inline-block rounded-full border px-2 py-0.5 text-[9px] font-semibold",
+                                  st.color
+                                )}
+                              >
+                                {st.label}
+                              </span>
+                            </div>
                           )}
                         </button>
                       );

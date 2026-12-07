@@ -23,6 +23,9 @@ import {
   Trash2,
   Loader2,
   GripVertical,
+  LayoutGrid,
+  List,
+  Phone,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -35,8 +38,14 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@/components/ui/dialog";
-import { LEAD_STAGES, type LeadStage } from "@/lib/constants";
-import { cn, formatCurrency, formatRelativeTimeES, getInitials } from "@/lib/utils";
+import { LEAD_STAGES, LEAD_STAGE_MAP, type LeadStage } from "@/lib/constants";
+import {
+  cn,
+  formatCurrency,
+  formatPhoneDisplay,
+  formatRelativeTimeES,
+  getInitials,
+} from "@/lib/utils";
 
 interface LeadItem {
   id: string;
@@ -77,14 +86,18 @@ function LeadCardContent({
       className={cn(
         "rounded-lg border border-slate-200 bg-white p-3 shadow-xs transition-all space-y-2 select-none",
         isOverlay
-          ? "shadow-lg ring-2 ring-indigo-500/40 rotate-1 cursor-grabbing"
-          : "hover:border-indigo-300 hover:shadow-sm cursor-grab"
+          ? "shadow-lg ring-2 ring-blue-500/40 rotate-1 cursor-grabbing"
+          : "border-slate-200/90 hover:border-blue-300 hover:shadow-md hover:-translate-y-0.5 cursor-grab"
       )}
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <div className="text-sm font-semibold text-slate-900 truncate">
+          <div className="text-xs font-semibold text-slate-900 truncate">
             {lead.contact.name}
+          </div>
+          <div className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5 truncate">
+            <Phone className="h-2.5 w-2.5 text-slate-400 shrink-0" />
+            {formatPhoneDisplay(lead.contact.phone)}
           </div>
           {lead.contact.vehicles[0] && (
             <div className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5 truncate">
@@ -94,7 +107,7 @@ function LeadCardContent({
             </div>
           )}
         </div>
-        <GripVertical className="h-4 w-4 text-slate-300 shrink-0 mt-0.5" />
+        <GripVertical className="h-3.5 w-3.5 text-slate-300 shrink-0 mt-0.5" />
       </div>
 
       {lead.serviceInterest && (
@@ -189,15 +202,15 @@ function KanbanColumn({
     <div
       ref={setNodeRef}
       className={cn(
-        "flex flex-col w-72 shrink-0 rounded-xl border bg-slate-100/70 transition-colors",
-        isOver ? "border-indigo-400 bg-indigo-50/50" : "border-slate-200/80"
+        "flex flex-col min-w-0 rounded-xl border bg-slate-100/70 transition-colors",
+        isOver ? "border-blue-400 bg-blue-50/50 ring-1 ring-blue-400/30" : "border-slate-200/80"
       )}
     >
       <div className="p-3 border-b border-slate-200/70 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <span className={cn("h-2.5 w-2.5 rounded-full shrink-0", stage.dot)} />
           <h2 className="text-xs font-semibold text-slate-800 truncate">{stage.label}</h2>
-          <span className="rounded-full bg-white border border-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+          <span className="rounded-full bg-white border border-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 shrink-0">
             {leads.length}
           </span>
         </div>
@@ -208,9 +221,9 @@ function KanbanColumn({
         )}
       </div>
 
-      <div className="p-2.5 space-y-2.5 min-h-[260px] flex-1">
+      <div className="p-2.5 space-y-2 min-h-[210px] flex-1">
         {leads.length === 0 ? (
-          <div className="h-24 rounded-lg border border-dashed border-slate-300/80 flex items-center justify-center text-[11px] text-slate-400">
+          <div className="h-20 rounded-lg border border-dashed border-slate-300/80 flex items-center justify-center text-[11px] text-slate-400">
             Arrastra una tarjeta aquí
           </div>
         ) : (
@@ -226,6 +239,7 @@ function KanbanColumn({
 export function LeadsKanban({ canDelete = true }: { canDelete?: boolean }) {
   const [leads, setLeads] = useState<LeadItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
   const [activeLead, setActiveLead] = useState<LeadItem | null>(null);
   const [contacts, setContacts] = useState<Array<{ id: string; name: string; phone: string }>>([]);
   const [meta, setMeta] = useState<MetaOption>({ services: [], users: [] });
@@ -388,18 +402,48 @@ export function LeadsKanban({ canDelete = true }: { canDelete?: boolean }) {
   }
 
   return (
-    <div className="p-4 sm:p-6 h-full flex flex-col space-y-5 overflow-x-hidden">
+    <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-5 overflow-x-hidden">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-slate-900">Potenciales</h1>
           <p className="text-xs text-slate-500">
-            Arrastra las oportunidades entre etapas para hacer seguimiento comercial
+            Organiza y arrastra las oportunidades entre etapas sin scroll horizontal
           </p>
         </div>
-        <Button className="min-h-10 sm:min-h-9 w-full sm:w-auto" onClick={() => setCreateOpen(true)}>
-          <Plus className="h-4 w-4" />
-          Nuevo potencial
-        </Button>
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="inline-flex rounded-lg bg-slate-100 p-1 border border-slate-200/70">
+            <button
+              type="button"
+              onClick={() => setViewMode("grid")}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all cursor-pointer",
+                viewMode === "grid"
+                  ? "bg-white text-[#1A5FAD] shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              )}
+            >
+              <LayoutGrid className="h-3.5 w-3.5" />
+              Cuadrícula
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("list")}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all cursor-pointer",
+                viewMode === "list"
+                  ? "bg-white text-[#1A5FAD] shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              )}
+            >
+              <List className="h-3.5 w-3.5" />
+              Lista compacta
+            </button>
+          </div>
+          <Button className="min-h-10 sm:min-h-9 w-full sm:w-auto" onClick={() => setCreateOpen(true)}>
+            <Plus className="h-4 w-4" />
+            Nuevo potencial
+          </Button>
+        </div>
       </div>
 
       {loading ? (
@@ -407,13 +451,13 @@ export function LeadsKanban({ canDelete = true }: { canDelete?: boolean }) {
           <Loader2 className="h-4 w-4 animate-spin" />
           Cargando tablero...
         </div>
-      ) : (
+      ) : viewMode === "grid" ? (
         <DndContext
           sensors={sensors}
           onDragStart={handleDragStart}
           onDragEnd={handleDragEnd}
         >
-          <div className="flex gap-4 overflow-x-auto snap-x snap-mandatory pb-4 flex-1 items-start -mx-4 px-4 sm:mx-0 sm:px-0">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 items-start">
             {LEAD_STAGES.map((stage) => (
               <KanbanColumn
                 key={stage.id}
@@ -427,6 +471,105 @@ export function LeadsKanban({ canDelete = true }: { canDelete?: boolean }) {
             {activeLead ? <LeadCardContent lead={activeLead} isOverlay /> : null}
           </DragOverlay>
         </DndContext>
+      ) : (
+        <div className="rounded-xl border border-slate-200 bg-white overflow-x-auto shadow-2xs">
+          {leads.length === 0 ? (
+            <div className="py-16 text-center text-sm text-slate-400">
+              No hay oportunidades registradas todavía.
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {leads.map((lead) => {
+                const st = LEAD_STAGE_MAP[lead.stage];
+                return (
+                  <div
+                    key={lead.id}
+                    onClick={() => openEdit(lead)}
+                    className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/80 transition-colors cursor-pointer"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-sm font-semibold text-slate-900 truncate">
+                          {lead.contact.name}
+                        </span>
+                        <span className="text-xs text-slate-500">
+                          {formatPhoneDisplay(lead.contact.phone)}
+                        </span>
+                        {lead.serviceInterest && (
+                          <span className="text-[11px] font-medium text-indigo-700 bg-indigo-50 rounded-md px-2 py-0.5 truncate max-w-[220px]">
+                            {lead.serviceInterest}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-slate-500 flex items-center gap-3 flex-wrap">
+                        {lead.contact.vehicles[0] && (
+                          <span className="inline-flex items-center gap-1">
+                            <Car className="h-3 w-3 text-slate-400" />
+                            {lead.contact.vehicles[0].plate} · {lead.contact.vehicles[0].brand}
+                          </span>
+                        )}
+                        <span className="font-semibold text-slate-700">
+                          {lead.estimatedValue !== null
+                            ? formatCurrency(lead.estimatedValue)
+                            : "Sin estimar"}
+                        </span>
+                        <span>{formatRelativeTimeES(lead.lastActivityAt)}</span>
+                      </div>
+                    </div>
+
+                    <div
+                      className="flex items-center gap-2 shrink-0"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <select
+                        aria-label={`Cambiar etapa de ${lead.contact.name}`}
+                        value={lead.stage}
+                        onChange={async (e) => {
+                          const targetStage = e.target.value as LeadStage;
+                          setLeads((prev) =>
+                            prev.map((l) =>
+                              l.id === lead.id ? { ...l, stage: targetStage } : l
+                            )
+                          );
+                          const res = await fetch(`/api/leads/${lead.id}`, {
+                            method: "PATCH",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ stage: targetStage }),
+                          });
+                          if (!res.ok) {
+                            toast.error("No se pudo mover el potencial");
+                            loadData();
+                          } else {
+                            toast.success(`Movido a ${LEAD_STAGE_MAP[targetStage]?.label}`);
+                          }
+                        }}
+                        className={cn(
+                          "h-8 rounded-lg border px-2 text-xs font-medium cursor-pointer",
+                          st?.color || "border-slate-200 bg-white text-slate-700"
+                        )}
+                      >
+                        {LEAD_STAGES.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.label}
+                          </option>
+                        ))}
+                      </select>
+                      {lead.contact.conversation && (
+                        <Link
+                          href={`/bandeja?contactId=${lead.contact.id}`}
+                          className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:text-indigo-600 hover:border-indigo-200"
+                          title="Ir a la conversación"
+                        >
+                          <MessageSquare className="h-3.5 w-3.5" />
+                        </Link>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       )}
 
       {/* Edit Lead Modal */}
