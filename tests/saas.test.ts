@@ -496,4 +496,27 @@ describe("11. Performance Optimization & Server-Side Pagination", () => {
     expect(deleteApi).toContain('role: { not: "SUPER_ADMIN" }');
     expect(deleteApi).toContain("tx.workspace.delete");
   });
+
+  it("enforces hardened password recovery (24h cooldown, timingSafeEqual, rate limit, strict formats)", () => {
+    const forgotApi = fs.readFileSync(
+      path.join(process.cwd(), "src/app/api/auth/forgot-password/route.ts"),
+      "utf8"
+    );
+    const resetApi = fs.readFileSync(
+      path.join(process.cwd(), "src/app/api/auth/reset-password/route.ts"),
+      "utf8"
+    );
+    const middlewareSrc = fs.readFileSync(
+      path.join(process.cwd(), "src/middleware.ts"),
+      "utf8"
+    );
+    expect(forgotApi).toContain("COOLDOWN_24H_MS");
+    expect(forgotApi).toContain("checkRateLimit");
+    expect(forgotApi).toContain("lastPasswordResetAt");
+    expect(resetApi).toContain("timingSafeEqual");
+    expect(resetApi).toContain("TOKEN_HEX_64_REGEX");
+    expect(resetApi).toContain("MAX_RESET_ATTEMPTS");
+    expect(resetApi).toContain("hashPassword");
+    expect(middlewareSrc).toContain('"/restablecer-clave"');
+  });
 });

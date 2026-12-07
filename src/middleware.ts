@@ -3,7 +3,7 @@ import { jwtVerify } from "jose";
 
 const SESSION_COOKIE_NAME = "bot_wts_session";
 const ADMIN_ONLY_PATHS = ["/asistente", "/usuarios", "/negocio"];
-const PUBLIC_PATHS = ["/login", "/registro"];
+const PUBLIC_PATHS = ["/login", "/registro", "/restablecer-clave"];
 
 function getSecretKey(): Uint8Array {
   const secret = process.env.AUTH_SECRET || process.env.JWT_SECRET;
