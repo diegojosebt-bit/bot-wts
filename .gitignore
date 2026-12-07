@@ -8,3 +8,7 @@ prisma/dev.db-journal
 data/baileys-auth/
 *.log
 .DS_Store
+
+.agents/
+skills-lock.json
+tsconfig.tsbuildinfo
