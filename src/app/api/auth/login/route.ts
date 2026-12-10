@@ -1,7 +1,11 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { setSessionCookie, verifyPassword } from "@/lib/auth";
+import {
+  createUserSessionAndEnforceLimit,
+  setSessionCookie,
+  verifyPassword,
+} from "@/lib/auth";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import type { UserRole, WorkspaceIndustry } from "@/lib/constants";
 
@@ -58,6 +62,8 @@ export async function POST(request: Request) {
             name: true,
             industry: true,
             active: true,
+            plan: true,
+            planExpiresAt: true,
             onboardingCompleted: true,
           },
         },
@@ -86,6 +92,13 @@ export async function POST(request: Request) {
       );
     }
 
+    const sessionId = await createUserSessionAndEnforceLimit({
+      userId: user.id,
+      workspaceId: user.workspaceId,
+      plan: user.workspace?.plan ?? null,
+      userAgent: request.headers.get("user-agent"),
+    });
+
     const sessionUser = {
       id: user.id,
       name: user.name,
@@ -96,9 +109,14 @@ export async function POST(request: Request) {
       workspaceName: user.workspace?.name ?? null,
       workspaceIndustry: (user.workspace?.industry as WorkspaceIndustry) ?? null,
       onboardingCompleted: user.workspace?.onboardingCompleted ?? true,
+      plan: user.workspace?.plan ?? null,
+      planExpiresAt: user.workspace?.planExpiresAt
+        ? user.workspace.planExpiresAt.toISOString()
+        : null,
+      sessionId,
     };
 
-    await setSessionCookie(sessionUser);
+    await setSessionCookie(sessionUser, sessionId);
 
     const redirectTo =
       sessionUser.role === "SUPER_ADMIN" && !sessionUser.workspaceId

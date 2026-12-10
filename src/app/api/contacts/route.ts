@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requireWorkspaceSession } from "@/lib/auth";
+import { authErrorResponse, requireWorkspaceSession } from "@/lib/auth";
 import { industrySupportsVehicles } from "@/lib/constants";
 import { normalizePhone } from "@/lib/utils";
 
@@ -135,8 +135,13 @@ export async function GET(request: Request) {
       availableTags: Array.from(tagSet).sort(),
     });
   } catch (error) {
-    if (error instanceof Error && (error.message === "UNAUTHORIZED" || error.message === "NO_WORKSPACE")) {
-      return NextResponse.json({ error: "No autenticado" }, { status: 401 });
+    if (
+      error instanceof Error &&
+      (error.message === "UNAUTHORIZED" ||
+        error.message === "NO_WORKSPACE" ||
+        error.message === "PLAN_EXPIRED")
+    ) {
+      return authErrorResponse(error);
     }
     return NextResponse.json({ error: "Error al cargar contactos" }, { status: 500 });
   }
@@ -197,8 +202,13 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ contact }, { status: 201 });
   } catch (error) {
-    if (error instanceof Error && (error.message === "UNAUTHORIZED" || error.message === "NO_WORKSPACE")) {
-      return NextResponse.json({ error: "No autenticado" }, { status: 401 });
+    if (
+      error instanceof Error &&
+      (error.message === "UNAUTHORIZED" ||
+        error.message === "NO_WORKSPACE" ||
+        error.message === "PLAN_EXPIRED")
+    ) {
+      return authErrorResponse(error);
     }
     return NextResponse.json({ error: "Error al crear contacto" }, { status: 500 });
   }

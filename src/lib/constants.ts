@@ -1,9 +1,35 @@
 export const DEFAULT_TIMEZONE = "America/Caracas";
 export const DEFAULT_CURRENCY = "USD";
 
-export const PRIMARY_AI_MODEL = "openai/gpt-4o-mini";
-export const FALLBACK_AI_MODEL = "google/gemini-2.5-flash";
+export const PRIMARY_AI_MODEL = "google/gemini-2.5-flash";
+export const FALLBACK_AI_MODEL = "deepseek/deepseek-chat";
 export const FIXED_AI_TEMPERATURE = 0.2;
+
+/**
+ * Resuelve el modelo principal de OpenRouter:
+ * - Prioriza process.env.OPENROUTER_MODEL (con fallback a "google/gemini-2.5-flash").
+ * - Ignora cualquier valor viejo de OpenAI (ej. "openai/gpt-4o-mini") almacenado en BD.
+ */
+export function resolvePrimaryAiModel(dbModel?: string | null): string {
+  const envModel = process.env.OPENROUTER_MODEL?.trim();
+  if (envModel && !envModel.toLowerCase().startsWith("openai/")) {
+    return envModel;
+  }
+  const candidate = dbModel?.trim();
+  if (candidate && !candidate.toLowerCase().startsWith("openai/")) {
+    return candidate;
+  }
+  return PRIMARY_AI_MODEL;
+}
+
+/**
+ * Construye la lista ordenada de modelos para enrutamiento automático de OpenRouter:
+ * [primaryModel, "deepseek/deepseek-chat"].
+ */
+export function buildOpenRouterModelsList(dbModel?: string | null): string[] {
+  const primary = resolvePrimaryAiModel(dbModel);
+  return primary === FALLBACK_AI_MODEL ? [primary] : [primary, FALLBACK_AI_MODEL];
+}
 
 export const LATAM_TIMEZONES = [
   { id: "America/Caracas", label: "Venezuela (Caracas, UTC-4)" },

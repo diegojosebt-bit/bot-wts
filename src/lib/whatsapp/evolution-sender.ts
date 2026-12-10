@@ -31,12 +31,13 @@ function sleep(ms: number): Promise<void> {
 }
 
 /**
- * Calcula un retardo dinámico humano proporcional al largo del mensaje (entre 2.0 s y 4.5 s).
+ * Calcula un retardo dinámico humano aleatorio proporcional al largo del mensaje (entre 1.5 s y 4.0 s).
  */
 export function calculateTypingDelayMs(text: string): number {
   const len = text.trim().length;
-  // ~18 ms por carácter, acotado estrictamente entre 2000 ms y 4500 ms
-  return Math.max(2000, Math.min(4500, Math.round(1800 + len * 8)));
+  const baseMs = 1500 + Math.min(2000, Math.round(len * 6.5));
+  const jitterMs = Math.floor(Math.random() * 500);
+  return Math.max(1500, Math.min(4000, baseMs + jitterMs));
 }
 
 /**
@@ -116,6 +117,7 @@ export async function hasInboundWithin24h(
   workspaceId: string,
   phone: string
 ): Promise<boolean> {
+  const isLid = phone.endsWith("@lid");
   const normalized = normalizePhone(phone);
   const since = new Date(Date.now() - REACTIVE_WINDOW_MS);
 
@@ -126,6 +128,7 @@ export async function hasInboundWithin24h(
       createdAt: { gte: since },
       conversation: {
         OR: [
+          ...(isLid ? [{ whatsappWaId: phone }] : []),
           { whatsappWaId: normalized },
           { whatsappWaId: `${normalized}@s.whatsapp.net` },
           { contact: { phone: normalized } },
@@ -136,6 +139,39 @@ export async function hasInboundWithin24h(
   });
 
   return Boolean(recentInbound);
+}
+
+async function markEvolutionMessageAsRead(params: {
+  serverUrl: string;
+  apiKey: string;
+  instanceName: string;
+  remoteJid: string;
+  messageId: string;
+}): Promise<void> {
+  try {
+    await fetch(
+      `${params.serverUrl}/chat/markMessageAsRead/${encodeURIComponent(params.instanceName)}`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          apikey: params.apiKey,
+        },
+        body: JSON.stringify({
+          readMessages: [
+            {
+              remoteJid: params.remoteJid,
+              fromMe: false,
+              id: params.messageId,
+            },
+          ],
+        }),
+        signal: AbortSignal.timeout(3000),
+      }
+    );
+  } catch {
+    // No fatal: cualquier fallo se ignora silenciosamente para no interrumpir el envío del texto
+  }
 }
 
 async function sendPresenceComposing(params: {
@@ -181,6 +217,10 @@ export async function sendEvolutionSafeText(params: {
   text: string;
   skipTypingDelay?: boolean;
   bypassReactiveWindowForSelfTest?: boolean;
+  readReceipt?: {
+    messageId?: string | null;
+    remoteJid?: string | null;
+  };
 }): Promise<EvolutionSendResult> {
   const workspace = await prisma.workspace.findUnique({
     where: { id: params.workspaceId },
@@ -219,7 +259,9 @@ export async function sendEvolutionSafeText(params: {
     };
   }
 
+  const isLidTarget = params.to.trim().endsWith("@lid");
   const normalizedPhone = normalizePhone(params.to);
+  const targetNumber = isLidTarget ? params.to.trim() : normalizedPhone;
   if (!normalizedPhone) {
     return {
       sent: false,
@@ -230,7 +272,7 @@ export async function sendEvolutionSafeText(params: {
 
   // 1. Solo atención reactiva (Ventana de 24 horas)
   if (!params.bypassReactiveWindowForSelfTest) {
-    const canReply = await hasInboundWithin24h(workspace.id, normalizedPhone);
+    const canReply = await hasInboundWithin24h(workspace.id, targetNumber);
     if (!canReply) {
       return {
         sent: false,
@@ -276,6 +318,54 @@ export async function sendEvolutionSafeText(params: {
   const chunks = splitIntoNaturalChunks(safeText, NATURAL_SPLIT_THRESHOLD);
   let lastWaMessageId: string | undefined;
 
+  // 4b. Marcar último mensaje entrante como leído (doble check azul natural antes de "escribiendo...")
+  let readMessageId = params.readReceipt?.messageId?.trim() || "";
+  let readRemoteJid = params.readReceipt?.remoteJid?.trim() || "";
+  if (!readMessageId) {
+    try {
+      const latestInbound = await prisma.message.findFirst({
+        where: {
+          workspaceId: workspace.id,
+          direction: "INBOUND",
+          waMessageId: { not: null },
+          conversation: {
+            OR: [
+              ...(isLidTarget ? [{ whatsappWaId: targetNumber }] : []),
+              { whatsappWaId: normalizedPhone },
+              { whatsappWaId: `${normalizedPhone}@s.whatsapp.net` },
+              { contact: { phone: normalizedPhone } },
+            ],
+          },
+        },
+        select: { waMessageId: true },
+        orderBy: { createdAt: "desc" },
+      });
+      const rawStoredId = latestInbound?.waMessageId || "";
+      const prefix = `evo_${instanceName}_`;
+      if (rawStoredId.startsWith(prefix)) {
+        readMessageId = rawStoredId.slice(prefix.length);
+      } else if (rawStoredId && !rawStoredId.startsWith("wamid.")) {
+        readMessageId = rawStoredId;
+      }
+    } catch {
+      // Silencioso
+    }
+  }
+  if (!readRemoteJid && readMessageId) {
+    readRemoteJid = targetNumber.includes("@")
+      ? targetNumber
+      : `${targetNumber}@s.whatsapp.net`;
+  }
+  if (readMessageId && readRemoteJid) {
+    await markEvolutionMessageAsRead({
+      serverUrl,
+      apiKey,
+      instanceName,
+      remoteJid: readRemoteJid,
+      messageId: readMessageId,
+    });
+  }
+
   for (let i = 0; i < chunks.length; i++) {
     const chunk = chunks[i];
     const delayMs = params.skipTypingDelay ? 0 : calculateTypingDelayMs(chunk);
@@ -286,7 +376,7 @@ export async function sendEvolutionSafeText(params: {
         serverUrl,
         apiKey,
         instanceName,
-        phone: normalizedPhone,
+        phone: targetNumber,
         delayMs,
       });
       await sleep(delayMs);
@@ -302,7 +392,7 @@ export async function sendEvolutionSafeText(params: {
             apikey: apiKey,
           },
           body: JSON.stringify({
-            number: normalizedPhone,
+            number: targetNumber,
             text: chunk,
             linkPreview: false,
           }),

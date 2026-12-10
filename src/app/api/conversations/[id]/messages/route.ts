@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requireWorkspaceSession } from "@/lib/auth";
+import { authErrorResponse, requireWorkspaceSession } from "@/lib/auth";
 import { sendWorkspaceWhatsAppText } from "@/lib/whatsapp/cloud-api";
 
 const sendMessageSchema = z.object({
@@ -68,10 +68,20 @@ export async function POST(
     });
 
     if (!isInternalNote) {
+      const aiCfg = await prisma.aiConfig.findUnique({
+        where: { workspaceId },
+        select: { humanHandoverMinutes: true },
+      });
+      const handoverMin = aiCfg?.humanHandoverMinutes ?? 30;
+      const aiPausedUntil =
+        handoverMin > 0 ? new Date(now.getTime() + handoverMin * 60_000) : null;
+
       await prisma.conversation.update({
         where: { id },
         data: {
-          aiEnabled: false,
+          aiEnabled: handoverMin > 0 ? conversation.aiEnabled : false,
+          aiPausedUntil,
+          debounceToken: null,
           needsAttention: false,
           attentionReason: null,
           status: "OPEN",
@@ -84,7 +94,10 @@ export async function POST(
     }
 
     return NextResponse.json({ message, waWarning }, { status: 201 });
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.message === "PLAN_EXPIRED") {
+      return authErrorResponse(error);
+    }
     return NextResponse.json({ error: "Error al enviar mensaje" }, { status: 500 });
   }
 }

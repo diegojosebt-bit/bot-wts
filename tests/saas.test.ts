@@ -9,13 +9,27 @@ import {
   FIXED_AI_TEMPERATURE,
   PLAN_LIMITS,
   PRIMARY_AI_MODEL,
+  buildOpenRouterModelsList,
   buildPlanRequestWhatsAppUrl,
   getPlanLimits,
   industrySupportsVehicles,
+  resolvePrimaryAiModel,
 } from "@/lib/constants";
-import { buildNext14DaysReference, getAiToolsForIndustry } from "@/lib/ai-engine";
+import {
+  MAX_CONTEXT_MESSAGES,
+  MAX_MESSAGE_CHARS_FOR_AI,
+  buildNext14DaysReference,
+  getAiToolsForIndustry,
+  truncateForAiContext,
+} from "@/lib/ai-engine";
 import { getIndustryServicesTemplate } from "@/lib/workspace-bootstrap";
-import { createSessionToken, verifySessionToken } from "@/lib/auth";
+import {
+  authErrorResponse,
+  createSessionToken,
+  createUserSessionAndEnforceLimit,
+  isWorkspacePlanExpired,
+  verifySessionToken,
+} from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { reserveAiQuota, refundAiQuota } from "@/lib/ai-quota";
 import { checkRateLimit, clearRateLimitStore } from "@/lib/rate-limit";
@@ -27,7 +41,11 @@ import {
   sanitizeAntiBanText,
   splitIntoNaturalChunks,
 } from "@/lib/whatsapp/evolution-sender";
-import { buildEvolutionInstanceName } from "@/lib/whatsapp/evolution-types";
+import {
+  buildEvolutionInstanceName,
+  extractEvolutionMessageContent,
+  resolveEvolutionSender,
+} from "@/lib/whatsapp/evolution-types";
 
 describe("1. Meta Cloud API Webhook HMAC-SHA256 Signature", () => {
   const originalSecret = process.env.META_APP_SECRET;
@@ -290,11 +308,40 @@ describe("6. Regionalization (LATAM / Venezuela E.164, Currency & Timezones)", (
   });
 });
 
-describe("7. Fixed AI Model, Fallback, 14-Day Relative Calendar & Clean Client UI", () => {
-  it("uses fixed gpt-4o-mini primary, gemini-2.5-flash fallback and temperature 0.2", () => {
-    expect(PRIMARY_AI_MODEL).toBe("openai/gpt-4o-mini");
-    expect(FALLBACK_AI_MODEL).toBe("google/gemini-2.5-flash");
+describe("7. OpenRouter Model Routing, Fallback, 14-Day Relative Calendar & Clean Client UI", () => {
+  it("uses gemini-2.5-flash default, deepseek-chat fallback, respects OPENROUTER_MODEL and ignores openai/* in DB", () => {
+    const prevEnv = process.env.OPENROUTER_MODEL;
+    delete process.env.OPENROUTER_MODEL;
+
+    expect(PRIMARY_AI_MODEL).toBe("google/gemini-2.5-flash");
+    expect(FALLBACK_AI_MODEL).toBe("deepseek/deepseek-chat");
     expect(FIXED_AI_TEMPERATURE).toBe(0.2);
+
+    // Ignora valores viejos de OpenAI guardados en BD
+    expect(resolvePrimaryAiModel("openai/gpt-4o-mini")).toBe("google/gemini-2.5-flash");
+    expect(resolvePrimaryAiModel("openai/gpt-4o")).toBe("google/gemini-2.5-flash");
+    expect(buildOpenRouterModelsList("openai/gpt-4o-mini")).toEqual([
+      "google/gemini-2.5-flash",
+      "deepseek/deepseek-chat",
+    ]);
+
+    // Respeta process.env.OPENROUTER_MODEL
+    process.env.OPENROUTER_MODEL = "google/gemini-2.5-pro";
+    expect(buildOpenRouterModelsList("openai/gpt-4o-mini")).toEqual([
+      "google/gemini-2.5-pro",
+      "deepseek/deepseek-chat",
+    ]);
+
+    const engineSrc = fs.readFileSync(
+      path.join(process.cwd(), "src/lib/ai-engine.ts"),
+      "utf8"
+    );
+    expect(engineSrc).toContain("https://openrouter.ai/api/v1/chat/completions");
+    expect(engineSrc).toContain("models: modelsList");
+    expect(engineSrc).not.toContain("gpt-4o-mini");
+
+    if (prevEnv === undefined) delete process.env.OPENROUTER_MODEL;
+    else process.env.OPENROUTER_MODEL = prevEnv;
   });
 
   it("builds a 14-day reference calendar for relative date understanding", () => {
@@ -534,10 +581,15 @@ describe("12. Evolution API v2 (Multi-Tenant QR & Anti-Ban Protections)", () => 
     expect(buildEvolutionInstanceName("ws bad/id!")).toBe("botwts_wsbadid");
   });
 
-  it("enforces dynamic human typing delay between 2.0s and 4.5s", () => {
-    expect(calculateTypingDelayMs("Hola")).toBeGreaterThanOrEqual(2000);
-    expect(calculateTypingDelayMs("Hola")).toBeLessThanOrEqual(4500);
-    expect(calculateTypingDelayMs("x".repeat(800))).toBe(4500);
+  it("enforces dynamic random human typing delay between 1.5s and 4.0s", () => {
+    for (let i = 0; i < 10; i++) {
+      const shortDelay = calculateTypingDelayMs("Hola");
+      const longDelay = calculateTypingDelayMs("x".repeat(800));
+      expect(shortDelay).toBeGreaterThanOrEqual(1500);
+      expect(shortDelay).toBeLessThanOrEqual(4000);
+      expect(longDelay).toBeGreaterThanOrEqual(1500);
+      expect(longDelay).toBeLessThanOrEqual(4000);
+    }
   });
 
   it("splits long responses (>450 chars) naturally into at most 2 chunks", () => {
@@ -558,15 +610,145 @@ describe("12. Evolution API v2 (Multi-Tenant QR & Anti-Ban Protections)", () => 
     expect(cleaned).not.toContain("tinyurl.com");
   });
 
-  it("enforces anti-ban filters in Evolution webhook (fromMe, @g.us, status@broadcast, >60s)", () => {
+  it("enforces anti-ban filters, debounce, handover echo guard and bandwidth savings in Evolution", () => {
+    // 1. Pre-DB noise, Baileys internal sync & ephemeral/viewOnce unwrapping
+    expect(extractEvolutionMessageContent({ protocolMessage: { type: 0 } }).text).toBe("");
+    expect(extractEvolutionMessageContent({ senderKeyDistributionMessage: {} }).text).toBe("");
+    expect(extractEvolutionMessageContent({ stickerMessage: {} }).text).toBe("");
+    expect(extractEvolutionMessageContent({ reactionMessage: {} }).text).toBe("");
+    expect(extractEvolutionMessageContent({ conversation: "Precio pantalla iPhone 13" }).text).toBe(
+      "Precio pantalla iPhone 13"
+    );
+    expect(
+      extractEvolutionMessageContent({
+        ephemeralMessage: { message: { extendedTextMessage: { text: "Hola desde temporal" } } },
+      }).text
+    ).toBe("Hola desde temporal");
+    expect(
+      extractEvolutionMessageContent({
+        viewOnceMessageV2: { message: { conversation: "Mensaje viewOnce" } },
+      }).text
+    ).toBe("Mensaje viewOnce");
+
+    // 1b. @lid resolution using remoteJidAlt
+    const lidResolved = resolveEvolutionSender({
+      remoteJid: "123456789012345@lid",
+      remoteJidAlt: "584121234567@s.whatsapp.net",
+    });
+    expect(lidResolved.rawPhone).toBe("584121234567");
+    expect(lidResolved.replyTarget).toBe("584121234567");
+
+    const lidFallback = resolveEvolutionSender({
+      remoteJid: "123456789012345@lid",
+    });
+    expect(lidFallback.replyTarget).toBe("123456789012345@lid");
+
+    // 2. Context window & truncation
+    expect(MAX_CONTEXT_MESSAGES).toBe(10);
+    expect(MAX_MESSAGE_CHARS_FOR_AI).toBe(800);
+    const huge = "A".repeat(1200);
+    const truncated = truncateForAiContext(huge);
+    expect(truncated.length).toBeLessThanOrEqual(820);
+    expect(truncated).toContain("[truncado]");
+
+    // 3. Webhook serverless debounce, handover echo grace, rate limit & webhook_base64: false
     const webhookSrc = fs.readFileSync(
       path.join(process.cwd(), "src/app/api/webhooks/evolution/route.ts"),
       "utf8"
     );
-    expect(webhookSrc).toContain("key.fromMe === true");
+    const instanceSrc = fs.readFileSync(
+      path.join(process.cwd(), "src/app/api/evolution/instance/route.ts"),
+      "utf8"
+    );
+    const engineSrc = fs.readFileSync(
+      path.join(process.cwd(), "src/lib/ai-engine.ts"),
+      "utf8"
+    );
+    expect(webhookSrc).toContain("export const maxDuration = 60");
+    expect(webhookSrc).toContain("DEBOUNCE_WINDOW_MS");
+    expect(webhookSrc).toContain("BOT_ECHO_GRACE_MS");
+    expect(webhookSrc).toContain("lastBotReplyAt");
+    expect(webhookSrc).toContain("aiPausedUntil");
+    expect(webhookSrc).toContain("CONTACT_RATE_LIMIT");
     expect(webhookSrc).toContain('remoteJid.endsWith("@g.us")');
     expect(webhookSrc).toContain('remoteJid === "status@broadcast"');
-    expect(webhookSrc).toContain("MAX_MESSAGE_AGE_SECONDS");
-    expect(webhookSrc).toContain("evolutionInstanceName: instanceName");
+    expect(instanceSrc).toContain("webhookBase64: false");
+    expect(instanceSrc).toContain("EVOLUTION_WEBHOOK_URL");
+    expect(engineSrc).toContain("lastBotReplyAt: new Date()");
+  });
+});
+
+describe("13. Strict 7-Day Trial Paywall & Concurrent Session Eviction (UserSession)", () => {
+  it("detects expired 7-day trial for tenants, exempts SUPER_ADMIN, and returns 403 PLAN_EXPIRED", async () => {
+    const expiredDate = new Date(Date.now() - 60_000).toISOString();
+    const futureDate = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+
+    expect(isWorkspacePlanExpired({ role: "ADMIN", planExpiresAt: expiredDate })).toBe(true);
+    expect(isWorkspacePlanExpired({ role: "EMPLOYEE", planExpiresAt: expiredDate })).toBe(true);
+    expect(isWorkspacePlanExpired({ role: "SUPER_ADMIN", planExpiresAt: expiredDate })).toBe(false);
+    expect(isWorkspacePlanExpired({ role: "ADMIN", planExpiresAt: futureDate })).toBe(false);
+
+    const res = authErrorResponse(new Error("PLAN_EXPIRED"));
+    expect(res.status).toBe(403);
+    const body = (await res.json()) as { code?: string };
+    expect(body.code).toBe("PLAN_EXPIRED");
+
+    const layoutSrc = fs.readFileSync(
+      path.join(process.cwd(), "src/app/(app)/layout.tsx"),
+      "utf8"
+    );
+    expect(layoutSrc).toContain("TrialExpiredGate");
+    expect(layoutSrc).toContain("isWorkspacePlanExpired");
+  });
+
+  it("evicts the oldest active session when a 3rd concurrent login occurs on FREE plan (max 2)", async () => {
+    const createSpy = vi
+      .spyOn(prisma.userSession, "create")
+      .mockResolvedValueOnce({ id: "sess_3" } as never);
+    const deleteManySpy = vi
+      .spyOn(prisma.userSession, "deleteMany")
+      .mockResolvedValue({ count: 1 });
+    const findManySpy = vi
+      .spyOn(prisma.userSession, "findMany")
+      .mockResolvedValueOnce([
+        { id: "sess_1" },
+        { id: "sess_2" },
+        { id: "sess_3" },
+      ] as never);
+
+    const newSessionId = await createUserSessionAndEnforceLimit({
+      userId: "usr_1",
+      workspaceId: "ws_free",
+      plan: "FREE",
+      userAgent: "Mozilla/5.0 Test",
+    });
+
+    expect(newSessionId).toBe("sess_3");
+    // Debe eliminar específicamente la sesión más antigua (sess_1) para respetar el tope de 2
+    expect(deleteManySpy).toHaveBeenLastCalledWith({
+      where: { id: { in: ["sess_1"] } },
+    });
+
+    // Verificar también que el JWT incluye el jti de sesión
+    const token = await createSessionToken(
+      {
+        id: "usr_1",
+        name: "Owner",
+        email: "owner@test.com",
+        role: "ADMIN",
+        avatarColor: "#2563EB",
+        workspaceId: "ws_free",
+        workspaceName: "Negocio",
+        workspaceIndustry: "WORKSHOP",
+        onboardingCompleted: true,
+      },
+      "sess_3"
+    );
+    const decoded = await verifySessionToken(token);
+    expect(decoded?.jti).toBe("sess_3");
+
+    createSpy.mockRestore();
+    deleteManySpy.mockRestore();
+    findManySpy.mockRestore();
   });
 });

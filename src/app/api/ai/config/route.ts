@@ -16,6 +16,7 @@ const updateAiSchema = z.object({
   knowledgeBase: z.string().optional(),
   faqsJson: z.string().optional(),
   outOfHoursMessage: z.string().optional(),
+  humanHandoverMinutes: z.coerce.number().int().min(0).max(240).optional(),
 });
 
 export async function GET() {

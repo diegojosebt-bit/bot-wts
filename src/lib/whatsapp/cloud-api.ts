@@ -156,7 +156,10 @@ export async function sendWorkspaceWhatsAppText(
   workspaceId: string,
   to: string,
   text: string,
-  options?: { bypassReactiveWindowForSelfTest?: boolean }
+  options?: {
+    bypassReactiveWindowForSelfTest?: boolean;
+    readReceipt?: { messageId?: string | null; remoteJid?: string | null };
+  }
 ): Promise<{ sent: boolean; waMessageId?: string; error?: string }> {
   const workspace = await prisma.workspace.findUnique({
     where: { id: workspaceId },
@@ -185,6 +188,7 @@ export async function sendWorkspaceWhatsAppText(
       to,
       text,
       bypassReactiveWindowForSelfTest: options?.bypassReactiveWindowForSelfTest,
+      readReceipt: options?.readReceipt,
     });
     return {
       sent: evoResult.sent,

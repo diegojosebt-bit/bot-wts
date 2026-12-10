@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 
 export default async function PanelPage() {
   const user = await getSession();
-  if (!user) redirect("/login");
+  if (!user) redirect("/login?expired=1");
   if (!user.workspaceId) redirect("/superadmin");
   if (!user.onboardingCompleted) redirect("/onboarding");
 

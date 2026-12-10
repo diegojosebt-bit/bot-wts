@@ -35,6 +35,12 @@ export async function middleware(request: NextRequest) {
   const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
 
   if (isPublicPage) {
+    if (request.nextUrl.searchParams.get("expired") === "1") {
+      const response = NextResponse.next();
+      response.cookies.delete(SESSION_COOKIE_NAME);
+      return response;
+    }
+
     if (token) {
       try {
         const { payload } = await jwtVerify(token, getSecretKey());

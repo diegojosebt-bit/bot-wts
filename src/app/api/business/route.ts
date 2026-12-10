@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requireWorkspaceAdmin } from "@/lib/auth";
+import { authErrorResponse, requireWorkspaceAdmin } from "@/lib/auth";
 import { getPlanLimits } from "@/lib/constants";
 import { getEffectiveExchangeRate } from "@/lib/exchange-rate";
 
@@ -105,7 +105,10 @@ export async function PATCH(request: Request) {
     const effectiveRate = await getEffectiveExchangeRate(business);
 
     return NextResponse.json({ business, effectiveRate });
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.message === "PLAN_EXPIRED") {
+      return authErrorResponse(error);
+    }
     return NextResponse.json({ error: "Error al guardar datos del negocio" }, { status: 500 });
   }
 }

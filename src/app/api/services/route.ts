@@ -1,13 +1,13 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requireWorkspaceAdmin, requireWorkspaceSession } from "@/lib/auth";
+import { authErrorResponse, requireWorkspaceAdmin, requireWorkspaceSession } from "@/lib/auth";
 import { getEffectiveExchangeRate } from "@/lib/exchange-rate";
 
 const serviceSchema = z.object({
   name: z.string().min(2, "Nombre obligatorio"),
   description: z.string().default(""),
-  durationMinutes: z.coerce.number().int().min(15).max(480).default(60),
+  durationMinutes: z.coerce.number().int().min(5).max(480).default(60),
   priceFrom: z.coerce.number().min(0).nullable().optional(),
   requiresAssessment: z.boolean().default(false),
   active: z.boolean().default(true),
@@ -57,8 +57,8 @@ export async function POST(request: Request) {
     });
     return NextResponse.json({ service }, { status: 201 });
   } catch (error) {
-    if (error instanceof Error && error.message === "FORBIDDEN") {
-      return NextResponse.json({ error: "Solo administradores" }, { status: 403 });
+    if (error instanceof Error && (error.message === "FORBIDDEN" || error.message === "PLAN_EXPIRED")) {
+      return authErrorResponse(error);
     }
     return NextResponse.json({ error: "Error al crear servicio" }, { status: 500 });
   }

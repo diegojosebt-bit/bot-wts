@@ -52,6 +52,7 @@ export async function DELETE(
       await tx.aiUsageLog.deleteMany({ where: { workspaceId: id } });
       await tx.aiConfig.deleteMany({ where: { workspaceId: id } });
       await tx.businessSettings.deleteMany({ where: { workspaceId: id } });
+      await tx.userSession.deleteMany({ where: { workspaceId: id } });
 
       // Nunca eliminar usuarios SUPER_ADMIN; si alguno estuviera vinculado, solo desvincularlo
       await tx.user.updateMany({

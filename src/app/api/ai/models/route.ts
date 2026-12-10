@@ -11,9 +11,9 @@ interface CachedModel {
 }
 
 const FALLBACK_MODELS: CachedModel[] = [
+  { id: "google/gemini-2.5-flash", name: "Google: Gemini 2.5 Flash" },
+  { id: "deepseek/deepseek-chat", name: "DeepSeek: DeepSeek Chat" },
   { id: "google/gemini-2.5-flash-lite", name: "Google: Gemini 2.5 Flash Lite" },
-  { id: "openai/gpt-4o-mini", name: "OpenAI: GPT-4o Mini" },
-  { id: "anthropic/claude-3.5-haiku", name: "Anthropic: Claude 3.5 Haiku" },
 ];
 
 export async function GET() {

@@ -1,4 +1,3 @@
-import OpenAI from "openai";
 import type { ChatCompletionMessageParam, ChatCompletionTool } from "openai/resources/chat/completions";
 import { prisma } from "./prisma";
 import { sendWorkspaceWhatsAppText } from "./whatsapp/cloud-api";
@@ -14,9 +13,8 @@ import {
   DAYS_OF_WEEK,
   DEFAULT_CURRENCY,
   DEFAULT_TIMEZONE,
-  FALLBACK_AI_MODEL,
   FIXED_AI_TEMPERATURE,
-  PRIMARY_AI_MODEL,
+  buildOpenRouterModelsList,
   getCurrencySymbol,
   industrySupportsVehicles,
   type AppointmentStatus,
@@ -24,18 +22,48 @@ import {
 import { formatDateTimeES, getZonedDateKey, safeJsonParse } from "./utils";
 
 const MAX_TOOL_CALLS_PER_TURN = 5;
+export const MAX_CONTEXT_MESSAGES = 10;
+export const MAX_MESSAGE_CHARS_FOR_AI = 800;
+const OPENROUTER_CHAT_URL = "https://openrouter.ai/api/v1/chat/completions";
 
-function getOpenRouterClient(): OpenAI | null {
-  const apiKey = process.env.OPENROUTER_API_KEY?.trim();
-  if (!apiKey) return null;
-  return new OpenAI({
-    apiKey,
-    baseURL: "https://openrouter.ai/api/v1",
-    defaultHeaders: {
-      "HTTP-Referer": process.env.APP_URL || "https://bot.tuappideal.store",
-      "X-Title": "BOT WTS · tuappideal.store",
-    },
-  });
+/**
+ * Recorta mensajes excesivamente largos antes de enviarlos a OpenRouter
+ * para controlar el consumo de tokens por turno.
+ */
+export function truncateForAiContext(
+  text: string,
+  maxChars: number = MAX_MESSAGE_CHARS_FOR_AI
+): string {
+  const clean = text.trim();
+  if (clean.length <= maxChars) return clean;
+  return `${clean.slice(0, maxChars).trimEnd()}... [truncado]`;
+}
+
+interface OpenRouterCompletionResponse {
+  model?: string;
+  usage?: {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    total_tokens?: number;
+  };
+  choices?: Array<{
+    message?: {
+      role?: "assistant";
+      content?: string | null;
+      tool_calls?: Array<{
+        id: string;
+        type: "function";
+        function: {
+          name: string;
+          arguments: string;
+        };
+      }>;
+    };
+  }>;
+  error?: {
+    message?: string;
+    code?: number | string;
+  };
 }
 
 async function logAiError(
@@ -214,7 +242,7 @@ export function buildNext14DaysReference(
 export async function buildSystemPrompt(
   workspaceId: string,
   contactId?: string
-): Promise<{ prompt: string; industry: string }> {
+): Promise<{ prompt: string; industry: string; configuredModel: string | null }> {
   const [workspace, aiConfig, business, services, schedules, holidays, contact] =
     await Promise.all([
       prisma.workspace.findUnique({ where: { id: workspaceId } }),
@@ -380,7 +408,7 @@ ${faqsBlock}
 DATOS DEL CLIENTE ACTUAL:
 ${contactLines}`;
 
-  return { prompt, industry };
+  return { prompt, industry, configuredModel: aiConfig?.model ?? null };
 }
 
 async function executeTool(
@@ -701,8 +729,8 @@ export async function runAiTurn(params: {
   error?: string;
   quotaExceeded?: boolean;
 }> {
-  const client = getOpenRouterClient();
-  if (!client) {
+  const apiKey = process.env.OPENROUTER_API_KEY?.trim();
+  if (!apiKey) {
     const msg = "OPENROUTER_API_KEY no está configurada en el servidor.";
     await logAiError(params.workspaceId, "CONFIG", msg, params.conversationId);
     return { reply: "", toolsUsed: [], error: msg };
@@ -712,15 +740,27 @@ export async function runAiTurn(params: {
   const quota = await reserveAiQuota(params.workspaceId);
   if (!quota.allowed) {
     const msg = quota.reason || "Cuota mensual de IA alcanzada.";
-    await logAiError(params.workspaceId, "QUOTA", msg, params.conversationId);
+    // Deduplicar aviso QUOTA en AiErrorLog (máx. 1 cada 60 min por workspace)
+    const recentQuotaLog = await prisma.aiErrorLog.findFirst({
+      where: {
+        workspaceId: params.workspaceId,
+        errorType: "QUOTA",
+        createdAt: { gte: new Date(Date.now() - 60 * 60 * 1000) },
+      },
+      select: { id: true },
+    });
+    if (!recentQuotaLog) {
+      await logAiError(params.workspaceId, "QUOTA", msg, params.conversationId);
+    }
     return { reply: "", toolsUsed: [], error: msg, quotaExceeded: true };
   }
 
-  const { prompt: systemPrompt, industry } = await buildSystemPrompt(
+  const { prompt: systemPrompt, industry, configuredModel } = await buildSystemPrompt(
     params.workspaceId,
     params.contactId
   );
   const tools = getAiToolsForIndustry(industry);
+  const modelsList = buildOpenRouterModelsList(configuredModel);
 
   const thread: ChatCompletionMessageParam[] = [
     { role: "system", content: systemPrompt },
@@ -731,58 +771,47 @@ export async function runAiTurn(params: {
   let toolCallCount = 0;
   let totalPromptTokens = 0;
   let totalCompletionTokens = 0;
-  let activeModel: string = PRIMARY_AI_MODEL;
+  let activeModel: string = modelsList[0];
 
   async function requestCompletionWithFallback(
     currentThread: ChatCompletionMessageParam[],
     allowTools: boolean
-  ) {
-    const modelsToTry = [PRIMARY_AI_MODEL, FALLBACK_AI_MODEL];
-    let lastErr: unknown = null;
+  ): Promise<OpenRouterCompletionResponse> {
+    const res = await fetch(OPENROUTER_CHAT_URL, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+        "HTTP-Referer": process.env.APP_URL || "https://bot.tuappideal.store",
+        "X-Title": "BOT WTS · tuappideal.store",
+      },
+      body: JSON.stringify({
+        models: modelsList,
+        temperature: FIXED_AI_TEMPERATURE,
+        max_tokens: 800,
+        messages: currentThread,
+        ...(allowTools ? { tools, tool_choice: "auto" } : {}),
+      }),
+      signal: AbortSignal.timeout(30000),
+    });
 
-    for (let i = 0; i < modelsToTry.length; i++) {
-      const candidate = modelsToTry[i];
-      try {
-        const res = await client!.chat.completions.create({
-          model: candidate,
-          temperature: FIXED_AI_TEMPERATURE,
-          max_tokens: 800,
-          messages: currentThread,
-          tools: allowTools ? tools : undefined,
-          tool_choice: allowTools ? "auto" : undefined,
-        });
-
-        const msg = res.choices[0]?.message;
-        const hasContent = Boolean(msg?.content && msg.content.trim().length > 0);
-        const hasTools = Boolean(msg?.tool_calls && msg.tool_calls.length > 0);
-
-        if (!msg || (!hasContent && !hasTools)) {
-          lastErr = new Error(`Respuesta vacía del modelo ${candidate}`);
-          if (i < modelsToTry.length - 1) continue;
-        }
-
-        activeModel = candidate;
-        return res;
-      } catch (err) {
-        lastErr = err;
-        // Reintentar automáticamente con FALLBACK_AI_MODEL ante 502, 503, 429 o fallo del proveedor principal
-        const status = (err as { status?: number })?.status;
-        const isRetryable =
-          status === 502 ||
-          status === 503 ||
-          status === 429 ||
-          status === 500 ||
-          status === 404 ||
-          status === undefined;
-
-        if (i < modelsToTry.length - 1 && isRetryable) {
-          continue;
-        }
-        throw err;
-      }
+    const data = (await res.json().catch(() => ({}))) as OpenRouterCompletionResponse;
+    if (!res.ok) {
+      throw new Error(
+        data.error?.message || `Error HTTP ${res.status} en OpenRouter`
+      );
     }
 
-    throw lastErr || new Error("No se obtuvo respuesta del motor de IA");
+    const msg = data.choices?.[0]?.message;
+    const hasContent = Boolean(msg?.content && msg.content.trim().length > 0);
+    const hasTools = Boolean(msg?.tool_calls && msg.tool_calls.length > 0);
+
+    if (!msg || (!hasContent && !hasTools)) {
+      throw new Error("Respuesta vacía del motor de IA en OpenRouter");
+    }
+
+    activeModel = data.model || modelsList[0];
+    return data;
   }
 
   try {
@@ -795,11 +824,15 @@ export async function runAiTurn(params: {
       totalPromptTokens += response.usage?.prompt_tokens ?? 0;
       totalCompletionTokens += response.usage?.completion_tokens ?? 0;
 
-      const choice = response.choices[0]?.message;
+      const choice = response.choices?.[0]?.message;
       if (!choice) break;
 
       if (choice.tool_calls && choice.tool_calls.length > 0 && toolCallCount < MAX_TOOL_CALLS_PER_TURN) {
-        thread.push(choice);
+        thread.push({
+          role: "assistant",
+          content: choice.content ?? null,
+          tool_calls: choice.tool_calls,
+        });
         for (const tc of choice.tool_calls) {
           if (toolCallCount >= MAX_TOOL_CALLS_PER_TURN) break;
           if (tc.type !== "function") continue;
@@ -876,13 +909,24 @@ export async function processInboundWebhookForAi(params: {
     }),
   ]);
 
-  if (!aiConfig?.enabled || !conversation || !conversation.aiEnabled || conversation.status === "RESOLVED") {
+  if (
+    !aiConfig?.enabled ||
+    !conversation ||
+    !conversation.aiEnabled ||
+    conversation.status === "RESOLVED" ||
+    (conversation.aiPausedUntil && conversation.aiPausedUntil > new Date())
+  ) {
     return;
   }
 
   if (params.mediaType) {
     const mediaReply =
       "Hola, ahora mismo no puedo procesar audios ni archivos multimedia. ¿Podrías escribírmelo en texto para ayudarte? De todas formas, aviso a un compañero para que lo revise.";
+    // Salvaguarda #2: marcar lastBotReplyAt ANTES de enviar para reconocer eco fromMe:true
+    await prisma.conversation.update({
+      where: { id: conversation.id },
+      data: { lastBotReplyAt: new Date() },
+    });
     const sent = await sendWorkspaceWhatsAppText(params.workspaceId, params.phone, mediaReply);
     await prisma.message.create({
       data: {
@@ -911,13 +955,13 @@ export async function processInboundWebhookForAi(params: {
   const recentMessages = await prisma.message.findMany({
     where: { workspaceId: params.workspaceId, conversationId: conversation.id, isInternalNote: false },
     orderBy: { createdAt: "desc" },
-    take: 20,
+    take: MAX_CONTEXT_MESSAGES,
   });
   recentMessages.reverse();
 
   const chatHistory: ChatCompletionMessageParam[] = recentMessages.map((m) => ({
     role: m.senderType === "CUSTOMER" ? "user" : "assistant",
-    content: m.content,
+    content: truncateForAiContext(m.content, MAX_MESSAGE_CHARS_FOR_AI),
   }));
 
   const result = await runAiTurn({
@@ -929,6 +973,12 @@ export async function processInboundWebhookForAi(params: {
   });
 
   if (!result.reply) return;
+
+  // Salvaguarda #2: marcar lastBotReplyAt justo ANTES de llamar a evolution-sender / Meta
+  await prisma.conversation.update({
+    where: { id: conversation.id },
+    data: { lastBotReplyAt: new Date() },
+  });
 
   const sent = await sendWorkspaceWhatsAppText(params.workspaceId, params.phone, result.reply);
   const now = new Date();

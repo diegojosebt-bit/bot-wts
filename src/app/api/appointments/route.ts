@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requireWorkspaceSession } from "@/lib/auth";
+import { authErrorResponse, requireWorkspaceSession } from "@/lib/auth";
 import { checkSlotAvailability } from "@/lib/availability";
 
 const STATUSES = [
@@ -152,7 +152,10 @@ export async function POST(request: Request) {
     }
 
     return NextResponse.json({ appointment }, { status: 201 });
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.message === "PLAN_EXPIRED") {
+      return authErrorResponse(error);
+    }
     return NextResponse.json({ error: "Error al crear cita" }, { status: 500 });
   }
 }

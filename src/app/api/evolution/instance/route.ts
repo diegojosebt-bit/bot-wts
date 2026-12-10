@@ -9,6 +9,17 @@ import {
 export const dynamic = "force-dynamic";
 
 function resolveWebhookUrl(request: Request): string {
+  const explicitWebhook = process.env.EVOLUTION_WEBHOOK_URL?.trim();
+  if (explicitWebhook) {
+    const normalized = explicitWebhook.startsWith("http")
+      ? explicitWebhook
+      : `https://${explicitWebhook}`;
+    const clean = normalized.replace(/\/+$/, "");
+    return clean.endsWith("/api/webhooks/evolution")
+      ? clean
+      : `${clean}/api/webhooks/evolution`;
+  }
+
   const rawBase =
     process.env.NEXT_PUBLIC_APP_URL?.trim() ||
     process.env.APP_URL?.trim() ||
@@ -81,15 +92,17 @@ export async function POST(request: Request) {
     const webhookUrl = resolveWebhookUrl(request);
     const webhookSecret = process.env.EVOLUTION_WEBHOOK_SECRET?.trim() || "";
 
-    const webhookPayload = {
+    // Payload estricto compatible con Evolution API v2.3.8 (sin claves extra que disparen 400)
+    const webhookConfig = {
+      enabled: true,
       url: webhookUrl,
-      byEvents: false,
-      base64: false,
-      headers: webhookSecret ? { "x-evolution-webhook-secret": webhookSecret } : undefined,
+      webhookByEvents: false,
+      webhookBase64: false,
+      ...(webhookSecret ? { headers: { "x-evolution-webhook-secret": webhookSecret } } : {}),
       events: ["MESSAGES_UPSERT", "CONNECTION_UPDATE", "QRCODE_UPDATED"],
     };
 
-    // 1. Intentar crear instancia nueva en Evolution API v2
+    // 1. Intentar crear instancia nueva en Evolution API v2 (sin binarios Base64 en webhooks)
     const createRes = await fetch(`${serverUrl}/instance/create`, {
       method: "POST",
       headers: {
@@ -106,7 +119,7 @@ export async function POST(request: Request) {
         readMessages: false,
         readStatus: false,
         syncFullHistory: false,
-        webhook: webhookPayload,
+        webhook: webhookConfig,
       }),
       signal: AbortSignal.timeout(15000),
     });
@@ -140,16 +153,27 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: errMsg }, { status: 502 });
       }
 
-      // Asegurar webhook actualizado en la instancia existente
-      await fetch(`${serverUrl}/webhook/set/${encodeURIComponent(instanceName)}`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          apikey: apiKey,
-        },
-        body: JSON.stringify({ webhook: { enabled: true, ...webhookPayload } }),
-        signal: AbortSignal.timeout(8000),
-      }).catch(() => {});
+      // Asegurar webhook actualizado en la instancia existente y loguear si falla
+      try {
+        const setRes = await fetch(`${serverUrl}/webhook/set/${encodeURIComponent(instanceName)}`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            apikey: apiKey,
+          },
+          body: JSON.stringify({ webhook: webhookConfig }),
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!setRes.ok) {
+          const errBody = await setRes.text().catch(() => "");
+          console.error(
+            `[Evolution] Error configurando webhook en ${instanceName} (HTTP ${setRes.status}):`,
+            errBody.slice(0, 500)
+          );
+        }
+      } catch (err) {
+        console.error(`[Evolution] Error de red configurando webhook en ${instanceName}:`, err);
+      }
     }
 
     await prisma.workspace.update({

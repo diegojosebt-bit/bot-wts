@@ -1,7 +1,8 @@
 import { redirect } from "next/navigation";
-import { getSession } from "@/lib/auth";
+import { getSession, isWorkspacePlanExpired } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { AppShell } from "@/components/layout/app-shell";
+import { TrialExpiredGate } from "@/components/layout/trial-expired-gate";
 
 export const dynamic = "force-dynamic";
 
@@ -56,6 +57,24 @@ export default async function AuthenticatedLayout({
     unreadCount = unreadAgg._sum.unreadCount || 0;
     attentionCount = attnCount;
     if (workspace) {
+      // Bloqueo total del panel CRM cuando vence la prueba gratuita o suscripción (excepto SUPER_ADMIN)
+      if (
+        workspace.planExpiresAt &&
+        isWorkspacePlanExpired({ role: user.role, planExpiresAt: workspace.planExpiresAt })
+      ) {
+        return (
+          <TrialExpiredGate
+            businessName={businessName}
+            userName={user.name}
+            userEmail={user.email}
+            plan={workspace.plan}
+            monthlyAiUsed={workspace.monthlyAiUsed}
+            monthlyAiLimit={workspace.monthlyAiLimit}
+            expiredAt={workspace.planExpiresAt.toISOString()}
+          />
+        );
+      }
+
       trialInfo = {
         plan: workspace.plan,
         planExpiresAt: workspace.planExpiresAt ? workspace.planExpiresAt.toISOString() : null,

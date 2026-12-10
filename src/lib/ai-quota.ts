@@ -42,6 +42,7 @@ export async function reserveAiQuota(
       planExpiresAt: true,
       monthlyAiLimit: true,
       monthlyAiUsed: true,
+      monthlyTokenLimit: true,
     },
   });
 
@@ -57,6 +58,26 @@ export async function reserveAiQuota(
       used: ws.monthlyAiUsed,
       limit: ws.monthlyAiLimit,
     };
+  }
+
+  // Optional monthly token budget cap per workspace
+  if (ws.monthlyTokenLimit && ws.monthlyTokenLimit > 0) {
+    const tokenAgg = await prisma.aiUsageLog.aggregate({
+      where: {
+        workspaceId,
+        createdAt: { gte: monthStart },
+      },
+      _sum: { totalTokens: true },
+    });
+    const tokensUsedThisMonth = tokenAgg._sum.totalTokens ?? 0;
+    if (tokensUsedThisMonth >= ws.monthlyTokenLimit) {
+      return {
+        allowed: false,
+        reason: `Has alcanzado el tope mensual de tokens de IA (${ws.monthlyTokenLimit.toLocaleString("es-VE")}). Amplía tu plan en tuappideal.store.`,
+        used: ws.monthlyAiUsed,
+        limit: ws.monthlyAiLimit,
+      };
+    }
   }
 
   // 3. Atomic increment guarded by `monthlyAiUsed < ws.monthlyAiLimit`

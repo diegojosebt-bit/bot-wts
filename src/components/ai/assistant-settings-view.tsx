@@ -41,6 +41,7 @@ interface AiConfigData {
   knowledgeBase: string;
   faqsJson: string;
   outOfHoursMessage: string;
+  humanHandoverMinutes: number;
 }
 
 interface ServiceItem {
@@ -97,9 +98,11 @@ export function AssistantSettingsView() {
   const [exchangeRate, setExchangeRate] = useState<{ rate: number; source: string } | null>(null);
   const [svcName, setSvcName] = useState("");
   const [svcDesc, setSvcDesc] = useState("");
-  const [svcDuration, setSvcDuration] = useState(60);
+  const [svcDuration, setSvcDuration] = useState("60");
   const [svcPrice, setSvcPrice] = useState("");
   const [svcAssessment, setSvcAssessment] = useState(false);
+  const [addingService, setAddingService] = useState(false);
+  const [justAddedServiceId, setJustAddedServiceId] = useState<string | null>(null);
 
   // Schedule & holidays
   const [schedules, setSchedules] = useState<ScheduleRow[]>([]);
@@ -122,9 +125,10 @@ export function AssistantSettingsView() {
   const [simLoading, setSimLoading] = useState(false);
 
   const [saving, setSaving] = useState(false);
+  const [activeTab, setActiveTab] = useState("whatsapp");
 
-  const loadAll = useCallback(async () => {
-    setLoading(true);
+  const loadAll = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const [cfgRes, svcRes, schRes] = await Promise.all([
         fetch("/api/ai/config"),
@@ -152,12 +156,12 @@ export function AssistantSettingsView() {
         setOutOfHours(d.outOfHoursMessage || "");
       }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    loadAll();
+    loadAll(false);
   }, [loadAll]);
 
   async function saveConfig(partial: Partial<AiConfigData>, msg = "Configuración guardada") {
@@ -182,46 +186,75 @@ export function AssistantSettingsView() {
 
   async function handleAddService(e: React.FormEvent) {
     e.preventDefault();
-    const res = await fetch("/api/services", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name: svcName,
-        description: svcDesc,
-        durationMinutes: Number(svcDuration),
-        priceFrom: svcAssessment || !svcPrice ? null : Number(svcPrice),
-        requiresAssessment: svcAssessment,
-      }),
-    });
-    if (res.ok) {
-      toast.success("Servicio añadido");
-      setSvcName("");
-      setSvcDesc("");
-      setSvcDuration(60);
-      setSvcPrice("");
-      setSvcAssessment(false);
-      loadAll();
-    } else {
-      const d = await res.json();
-      toast.error(d.error || "No se pudo añadir");
+    if (addingService) return;
+    setAddingService(true);
+    try {
+      const res = await fetch("/api/services", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: svcName,
+          description: svcDesc,
+          durationMinutes: Math.max(5, Math.min(480, Number(svcDuration) || 60)),
+          priceFrom: svcAssessment || !svcPrice ? null : Number(svcPrice),
+          requiresAssessment: svcAssessment,
+        }),
+      });
+      if (res.ok) {
+        const d = await res.json().catch(() => ({}));
+        if (d.service) {
+          const created = d.service as ServiceItem;
+          setServices((prev) => [...prev, created]);
+          setJustAddedServiceId(created.id);
+          setTimeout(() => {
+            setJustAddedServiceId((curr) => (curr === created.id ? null : curr));
+          }, 2200);
+        } else {
+          void loadAll(true);
+        }
+        toast.success("Servicio añadido");
+        setSvcName("");
+        setSvcDesc("");
+        setSvcDuration("60");
+        setSvcPrice("");
+        setSvcAssessment(false);
+      } else {
+        const d = await res.json();
+        toast.error(d.error || "No se pudo añadir");
+      }
+    } finally {
+      setAddingService(false);
     }
   }
 
   async function handleDeleteService(id: string) {
+    const prev = services;
+    setServices((curr) => curr.filter((s) => s.id !== id));
     const res = await fetch(`/api/services/${id}`, { method: "DELETE" });
     if (res.ok) {
       toast.success("Servicio eliminado");
-      loadAll();
+    } else {
+      setServices(prev);
+      toast.error("No se pudo eliminar el servicio");
     }
   }
 
   async function handleToggleAssessment(svc: ServiceItem) {
+    const nextVal = !svc.requiresAssessment;
+    setServices((curr) =>
+      curr.map((s) => (s.id === svc.id ? { ...s, requiresAssessment: nextVal } : s))
+    );
     const res = await fetch(`/api/services/${svc.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ requiresAssessment: !svc.requiresAssessment }),
+      body: JSON.stringify({ requiresAssessment: nextVal }),
     });
-    if (res.ok) loadAll();
+    if (!res.ok) {
+      setServices((curr) =>
+        curr.map((s) => (s.id === svc.id ? { ...s, requiresAssessment: svc.requiresAssessment } : s))
+      );
+      toast.error("No se pudo actualizar el servicio");
+    }
   }
 
   async function handleSaveSchedule(e: React.FormEvent) {
@@ -255,7 +288,7 @@ export function AssistantSettingsView() {
       toast.success("Festivo añadido");
       setNewHolidayDate("");
       setNewHolidayName("");
-      loadAll();
+      void loadAll(true);
     } else {
       const d = await res.json();
       toast.error(d.error || "Error al añadir festivo");
@@ -263,10 +296,12 @@ export function AssistantSettingsView() {
   }
 
   async function handleDeleteHoliday(id: string) {
+    setHolidays((curr) => curr.filter((h) => h.id !== id));
     const res = await fetch(`/api/schedule?holidayId=${id}`, { method: "DELETE" });
     if (res.ok) {
       toast.success("Festivo eliminado");
-      loadAll();
+    } else {
+      void loadAll(true);
     }
   }
 
@@ -370,7 +405,7 @@ export function AssistantSettingsView() {
         </div>
       </div>
 
-      <Tabs defaultValue="whatsapp">
+      <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList className="grid grid-cols-2 sm:flex sm:flex-wrap w-full gap-1.5 p-1.5">
           <TabsTrigger value="whatsapp" className="justify-start sm:justify-center min-h-10 sm:min-h-8 px-2.5 sm:px-3">
             <QrCode className="h-3.5 w-3.5 shrink-0" />
@@ -450,12 +485,39 @@ export function AssistantSettingsView() {
                   onChange={(e) => setConfig({ ...config, systemPrompt: e.target.value })}
                 />
               </div>
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-2">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <Label htmlFor="handover-minutes" className="text-xs font-semibold text-slate-900">
+                      Pausa automática al intervenir un humano (minutos)
+                    </Label>
+                    <p className="text-[11px] text-slate-500">
+                      Cuando tú o un agente respondan manualmente desde WhatsApp o la Bandeja, la IA guardará silencio en ese chat durante este tiempo.
+                    </p>
+                  </div>
+                  <Input
+                    id="handover-minutes"
+                    type="number"
+                    min={0}
+                    max={240}
+                    className="w-28 bg-white"
+                    value={config.humanHandoverMinutes ?? 30}
+                    onChange={(e) =>
+                      setConfig({
+                        ...config,
+                        humanHandoverMinutes: Math.max(0, Math.min(240, Number(e.target.value) || 0)),
+                      })
+                    }
+                  />
+                </div>
+              </div>
               <Button
                 onClick={() =>
                   saveConfig({
                     assistantName: config.assistantName,
                     tone: config.tone,
                     systemPrompt: config.systemPrompt,
+                    humanHandoverMinutes: config.humanHandoverMinutes ?? 30,
                   })
                 }
                 disabled={saving}
@@ -530,10 +592,12 @@ export function AssistantSettingsView() {
                     <Label>Duración (min)</Label>
                     <Input
                       type="number"
-                      min={15}
-                      step={15}
+                      min={5}
+                      max={480}
+                      step={1}
+                      placeholder="60"
                       value={svcDuration}
-                      onChange={(e) => setSvcDuration(Number(e.target.value))}
+                      onChange={(e) => setSvcDuration(e.target.value)}
                       required
                     />
                   </div>
@@ -566,23 +630,40 @@ export function AssistantSettingsView() {
                     Requiere valoración previa
                   </label>
                 </div>
-                <Button type="submit" size="sm">
-                  <Plus className="h-4 w-4" />
-                  Añadir servicio
+                <Button type="submit" size="sm" disabled={addingService}>
+                  {addingService ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Añadiendo servicio...
+                    </>
+                  ) : (
+                    <>
+                      <Plus className="h-4 w-4" />
+                      Añadir servicio
+                    </>
+                  )}
                 </Button>
               </form>
             </CardContent>
           </Card>
 
-          <Card className="divide-y divide-slate-100">
+          <Card className="divide-y divide-slate-100 overflow-hidden">
             {services.map((s) => (
               <div
                 key={s.id}
-                className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                className={cn(
+                  "p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all duration-500",
+                  justAddedServiceId === s.id && "bg-emerald-50/70 ring-1 ring-inset ring-emerald-300"
+                )}
               >
                 <div className="space-y-0.5">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-sm font-semibold text-slate-900">{s.name}</span>
+                    {justAddedServiceId === s.id && (
+                      <Badge variant="success" className="text-[10px] animate-pulse">
+                        Nuevo
+                      </Badge>
+                    )}
                     <Badge variant="outline" className="text-[10px]">
                       {s.durationMinutes} min
                     </Badge>
@@ -631,6 +712,15 @@ export function AssistantSettingsView() {
                 </div>
               </div>
             ))}
+            {addingService && (
+              <div className="p-4 flex items-center justify-between gap-3 bg-blue-50/50 animate-pulse">
+                <div className="flex items-center gap-2.5 text-xs font-medium text-[#1A5FAD]">
+                  <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+                  <span>Guardando «{svcName || "nuevo servicio"}» en el catálogo...</span>
+                </div>
+                <div className="h-5 w-20 rounded-full bg-blue-100" />
+              </div>
+            )}
           </Card>
         </TabsContent>
 

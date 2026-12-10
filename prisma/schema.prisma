@@ -20,9 +20,10 @@ model Workspace {
   planExpiresAt        DateTime?
 
   // Cuotas de OpenRouter (descuento atómico mensual)
-  monthlyAiLimit       Int       @default(15)
+  monthlyAiLimit       Int       @default(25)
   monthlyAiUsed        Int       @default(0)
   monthlyAiResetAt     DateTime  @default(now())
+  monthlyTokenLimit    Int?
 
   // WhatsApp Cloud API oficial de Meta
   metaPhoneNumberId     String?   @unique
@@ -46,6 +47,7 @@ model Workspace {
   updatedAt            DateTime  @updatedAt
 
   users            User[]
+  sessions         UserSession[]
   businessSettings BusinessSettings?
   aiConfig         AiConfig?
   schedules        WorkshopSchedule[]
@@ -79,6 +81,7 @@ model User {
   updatedAt           DateTime  @updatedAt
 
   workspace     Workspace?     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  sessions      UserSession[]
   conversations Conversation[] @relation("AssignedConversations")
   messages      Message[]      @relation("SentMessages")
   leads         Lead[]         @relation("AssignedLeads")
@@ -86,6 +89,22 @@ model User {
 
   @@index([workspaceId])
   @@index([resetTokenHash])
+}
+
+model UserSession {
+  id          String     @id @default(cuid())
+  userId      String
+  workspaceId String?
+  userAgent   String?
+  lastSeenAt  DateTime   @default(now())
+  expiresAt   DateTime
+  createdAt   DateTime   @default(now())
+
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace Workspace? @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, expiresAt])
+  @@index([userId, expiresAt])
 }
 
 model BusinessSettings {
@@ -117,16 +136,17 @@ model AiConfig {
   id                String   @id @default(cuid())
   workspaceId       String   @unique
   enabled           Boolean  @default(true)
-  model             String   @default("google/gemini-2.5-flash-lite")
+  model             String   @default("google/gemini-2.5-flash")
   temperature       Float    @default(0.4)
   assistantName     String   @default("Lucía")
   tone              String   @default("Cercano, profesional y claro en español natural latinoamericano")
   systemPrompt      String   @default("Eres el asistente virtual del negocio. Ayudas a los clientes por WhatsApp a consultar servicios, comprobar disponibilidad y reservar o modificar citas.")
   instructions      String   @default("- Saluda con amabilidad y ve directo al grano.\n- Confirma siempre servicio, fecha y hora antes de crear la cita.\n- Si el cliente está enfadado o pide hablar con una persona, deriva inmediatamente.")
   knowledgeBase     String   @default("")
-  faqsJson          String   @default("[]")
-  outOfHoursMessage String   @default("Ahora mismo estamos cerrados, pero puedo dejarte la cita reservada para el próximo hueco disponible.")
-  updatedAt         DateTime @updatedAt
+  faqsJson             String   @default("[]")
+  outOfHoursMessage    String   @default("Ahora mismo estamos cerrados, pero puedo dejarte la cita reservada para el próximo hueco disponible.")
+  humanHandoverMinutes Int      @default(30)
+  updatedAt            DateTime @updatedAt
 
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 }
@@ -254,6 +274,9 @@ model Conversation {
   whatsappWaId       String?   // Número/wa_id de Meta Cloud API
   status             String    @default("OPEN") // OPEN | RESOLVED
   aiEnabled          Boolean   @default(true)
+  aiPausedUntil      DateTime?
+  debounceToken      String?
+  lastBotReplyAt     DateTime?
   needsAttention     Boolean   @default(false)
   attentionReason    String?
   assignedToId       String?

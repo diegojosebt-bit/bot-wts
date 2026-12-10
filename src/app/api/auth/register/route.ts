@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { setSessionCookie } from "@/lib/auth";
+import { createUserSessionAndEnforceLimit, setSessionCookie } from "@/lib/auth";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import { createWorkspaceWithOwner } from "@/lib/workspace-bootstrap";
 import type { UserRole, WorkspaceIndustry } from "@/lib/constants";
@@ -105,6 +105,13 @@ export async function POST(request: Request) {
       ownerPhone: parsed.data.ownerPhone,
     });
 
+    const sessionId = await createUserSessionAndEnforceLimit({
+      userId: user.id,
+      workspaceId: workspace.id,
+      plan: workspace.plan,
+      userAgent: request.headers.get("user-agent"),
+    });
+
     const sessionUser = {
       id: user.id,
       name: user.name,
@@ -115,9 +122,12 @@ export async function POST(request: Request) {
       workspaceName: workspace.name,
       workspaceIndustry: workspace.industry as WorkspaceIndustry,
       onboardingCompleted: false,
+      plan: workspace.plan,
+      planExpiresAt: workspace.planExpiresAt ? workspace.planExpiresAt.toISOString() : null,
+      sessionId,
     };
 
-    await setSessionCookie(sessionUser);
+    await setSessionCookie(sessionUser, sessionId);
 
     return NextResponse.json({ user: sessionUser, redirectTo: "/onboarding" }, { status: 201 });
   } catch (error) {

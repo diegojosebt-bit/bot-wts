@@ -206,14 +206,23 @@ export function EvolutionQrCard({ onConnected }: { onConnected?: () => void }) {
       </CardHeader>
 
       <CardContent className="space-y-4">
-        {/* Banner preventivo obligatorio anti-baneo */}
-        <div className="rounded-xl border border-amber-200 bg-amber-50/90 p-3.5 text-xs text-amber-950 flex items-start gap-2.5">
-          <ShieldAlert className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
-          <p className="leading-relaxed">
-            <strong>Recomendación de seguridad:</strong> Vincula un número con al menos{" "}
-            <strong>15 días de uso real</strong> y chats activos. No uses chips nuevos recién
-            comprados ni envíes spam.
-          </p>
+        {/* Tarjeta destacada de Recomendaciones de Seguridad Anti-Baneo */}
+        <div className="rounded-xl border border-amber-200 bg-amber-50/90 p-4 text-xs text-amber-950 space-y-2">
+          <div className="flex items-center gap-2 font-semibold text-amber-900">
+            <ShieldAlert className="h-4 w-4 text-amber-600 shrink-0" />
+            <span>Recomendaciones de Seguridad Anti-Baneo</span>
+          </div>
+          <ul className="space-y-1.5 pl-5 list-disc text-amber-900/90 leading-relaxed">
+            <li>
+              Vincula un número con al menos <strong>15 días de uso real</strong>, perfil completo y chats activos.
+            </li>
+            <li>
+              No uses chips recién comprados ni envíes mensajes masivos o promociones en frío desde esta línea.
+            </li>
+            <li>
+              Evita desvincular y volver a escanear el QR repetidamente en un mismo día.
+            </li>
+          </ul>
         </div>
 
         {isConnected ? (
