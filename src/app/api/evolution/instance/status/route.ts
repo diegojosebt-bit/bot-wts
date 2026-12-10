@@ -1,29 +1,22 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireWorkspaceSession } from "@/lib/auth";
-import { getDefaultEvolutionConfig } from "@/lib/whatsapp/evolution-types";
-import { normalizePhone } from "@/lib/utils";
+import {
+  buildEvolutionInstanceName,
+  createEvolutionInstanceOnServer,
+  extractEvolutionQr,
+  fetchEvolutionInstanceDetails,
+  getDefaultEvolutionConfig,
+  resolveEvolutionWebhookUrl,
+} from "@/lib/whatsapp/evolution-types";
 
 export const dynamic = "force-dynamic";
 
-function extractQrBase64(payload: Record<string, unknown>): string | null {
-  const direct = payload.base64;
-  if (typeof direct === "string" && direct.length > 30) {
-    return direct.startsWith("data:image") ? direct : `data:image/png;base64,${direct}`;
-  }
-  const qrcodeObj = payload.qrcode as Record<string, unknown> | undefined;
-  if (qrcodeObj && typeof qrcodeObj.base64 === "string" && qrcodeObj.base64.length > 30) {
-    return qrcodeObj.base64.startsWith("data:image")
-      ? qrcodeObj.base64
-      : `data:image/png;base64,${qrcodeObj.base64}`;
-  }
-  return null;
-}
-
 /**
  * GET /api/evolution/instance/status?businessId=...&refreshQr=1
- * Consulta connectionState en Evolution API, sincroniza qr_status y connected_phone en Supabase
- * y opcionalmente refresca el QR si aún está en estado "connecting".
+ * Consulta connectionState en Evolution API, sincroniza qr_status, connected_phone y connected_profile_name
+ * en Supabase, recrea automáticamente la instancia si fue borrada manualmente (404) al conectar,
+ * y refresca el QR (/instance/connect/{instance}) cuando refreshQr=1.
  */
 export async function GET(request: Request) {
   try {
@@ -45,7 +38,9 @@ export async function GET(request: Request) {
         evolutionInstanceName: true,
         qrStatus: true,
         connectedPhone: true,
+        connectedProfileName: true,
         whatsappConnected: true,
+        whatsappDisplayPhone: true,
         dailyOutboundCount: true,
         lastMessageSentAt: true,
       },
@@ -58,24 +53,49 @@ export async function GET(request: Request) {
     const defaults = getDefaultEvolutionConfig();
     const serverUrl = (workspace.evolutionServerUrl || defaults.serverUrl || "").replace(/\/+$/, "");
     const apiKey = workspace.evolutionApiKey || defaults.apiKey || "";
-    const instanceName = workspace.evolutionInstanceName;
+    const instanceName = workspace.evolutionInstanceName || buildEvolutionInstanceName(workspace.id);
     const evolutionConfigured = Boolean(serverUrl && apiKey);
 
-    if (!evolutionConfigured || !instanceName) {
+    if (!evolutionConfigured || !workspace.evolutionInstanceName) {
       return NextResponse.json({
         configured: evolutionConfigured,
         connectionType: workspace.connectionType,
-        instanceName: instanceName || null,
+        instanceName: workspace.evolutionInstanceName || null,
         qrStatus: workspace.qrStatus,
         connectedPhone: workspace.connectedPhone,
+        connectedProfileName: workspace.connectedProfileName,
         qrCodeBase64: null,
+        qrCode: null,
         dailyOutboundCount: workspace.dailyOutboundCount,
       });
     }
 
     let qrStatus = workspace.qrStatus;
     let connectedPhone = workspace.connectedPhone;
+    let connectedProfileName = workspace.connectedProfileName;
     let qrCodeBase64: string | null = null;
+    let qrCode: string | null = null;
+    let recreatedNow = false;
+
+    const recreateDeletedInstance = async () => {
+      const webhookUrl = resolveEvolutionWebhookUrl(request);
+      const webhookSecret = process.env.EVOLUTION_WEBHOOK_SECRET?.trim() || "";
+      const created = await createEvolutionInstanceOnServer({
+        serverUrl,
+        apiKey,
+        instanceName,
+        webhookUrl,
+        webhookSecret,
+      });
+      recreatedNow = true;
+      qrStatus = "connecting";
+      connectedPhone = null;
+      connectedProfileName = null;
+      if (created.ok) {
+        qrCodeBase64 = created.qrCodeBase64;
+        qrCode = created.qrCode;
+      }
+    };
 
     try {
       const stateRes = await fetch(
@@ -86,7 +106,16 @@ export async function GET(request: Request) {
         }
       );
 
-      if (stateRes.ok) {
+      if (stateRes.status === 404) {
+        // La instancia fue borrada manualmente en Evolution API
+        if (refreshQr) {
+          await recreateDeletedInstance();
+        } else {
+          qrStatus = "disconnected";
+          connectedPhone = null;
+          connectedProfileName = null;
+        }
+      } else if (stateRes.ok) {
         const stateData = (await stateRes.json().catch(() => ({}))) as {
           instance?: { state?: string };
           state?: string;
@@ -95,54 +124,33 @@ export async function GET(request: Request) {
 
         if (rawState === "open") {
           qrStatus = "connected";
-          // Consultar datos de la instancia para capturar el número vinculado si aún no lo tenemos
-          if (!connectedPhone) {
-            const infoRes = await fetch(
-              `${serverUrl}/instance/fetchInstances?instanceName=${encodeURIComponent(instanceName)}`,
-              {
-                headers: { apikey: apiKey },
-                signal: AbortSignal.timeout(6000),
-              }
-            ).catch(() => null);
-
-            if (infoRes?.ok) {
-              const infoData = (await infoRes.json().catch(() => [])) as Array<{
-                ownerJid?: string;
-                number?: string;
-                instance?: { owner?: string };
-              }>;
-              const entry = Array.isArray(infoData) ? infoData[0] : null;
-              const rawOwner = entry?.ownerJid || entry?.number || entry?.instance?.owner || "";
-              const cleanPhone = normalizePhone(rawOwner.split("@")[0] || "");
-              if (cleanPhone) connectedPhone = cleanPhone;
-            }
+          // Consultar siempre el ownerJid/wuid y profileName reales para detectar cambios de número
+          const details = await fetchEvolutionInstanceDetails(serverUrl, apiKey, instanceName);
+          if (details.phone) {
+            connectedPhone = details.phone;
+          }
+          if (details.profileName !== null) {
+            connectedProfileName = details.profileName;
+          } else if (details.phone && details.phone !== workspace.connectedPhone) {
+            // Cambió el número y no trajo profileName: limpiar el nombre del número anterior
+            connectedProfileName = null;
           }
         } else if (rawState === "connecting") {
           qrStatus = "connecting";
-        } else if (rawState === "close" || rawState === "closed") {
-          qrStatus = "disconnected";
-        }
-
-        // Sincronizar cambios con Supabase si hubo actualización
-        if (
-          qrStatus !== workspace.qrStatus ||
-          connectedPhone !== workspace.connectedPhone ||
-          (qrStatus === "connected" && !workspace.whatsappConnected)
+        } else if (
+          rawState === "close" ||
+          rawState === "closed" ||
+          rawState === "disconnected" ||
+          rawState === "logout"
         ) {
-          await prisma.workspace.update({
-            where: { id: workspace.id },
-            data: {
-              qrStatus,
-              connectedPhone,
-              whatsappConnected: qrStatus === "connected",
-              whatsappDisplayPhone: connectedPhone ? `+${connectedPhone}` : null,
-            },
-          });
+          qrStatus = "disconnected";
+          connectedPhone = null;
+          connectedProfileName = null;
         }
       }
 
-      // Si aún está conectando y el frontend solicitó refrescar el QR
-      if (refreshQr && qrStatus !== "connected") {
+      // Si el frontend solicitó refrescar/obtener el QR y todavía no está conectado
+      if (refreshQr && qrStatus !== "connected" && !qrCodeBase64 && !qrCode) {
         const qrRes = await fetch(
           `${serverUrl}/instance/connect/${encodeURIComponent(instanceName)}`,
           {
@@ -150,11 +158,44 @@ export async function GET(request: Request) {
             signal: AbortSignal.timeout(10000),
           }
         );
-        if (qrRes.ok) {
+
+        if (qrRes.status === 404 && !recreatedNow) {
+          await recreateDeletedInstance();
+        } else if (qrRes.ok) {
           const qrData = (await qrRes.json().catch(() => ({}))) as Record<string, unknown>;
-          qrCodeBase64 = extractQrBase64(qrData);
+          const extracted = extractEvolutionQr(qrData);
+          qrCodeBase64 = extracted.qrCodeBase64;
+          qrCode = extracted.qrCode;
         }
       }
+
+      // Sincronizar cambios con Supabase (sobrescribiendo número, profileName y estado)
+      const nextWhatsappConnected = qrStatus === "connected";
+      const nextDisplayPhone = nextWhatsappConnected && connectedPhone ? `+${connectedPhone}` : null;
+      const nextPhone = nextWhatsappConnected ? connectedPhone : null;
+      const nextProfileName = nextWhatsappConnected ? connectedProfileName : null;
+
+      if (
+        qrStatus !== workspace.qrStatus ||
+        nextPhone !== workspace.connectedPhone ||
+        nextProfileName !== workspace.connectedProfileName ||
+        nextWhatsappConnected !== workspace.whatsappConnected ||
+        nextDisplayPhone !== workspace.whatsappDisplayPhone
+      ) {
+        await prisma.workspace.update({
+          where: { id: workspace.id },
+          data: {
+            qrStatus,
+            connectedPhone: nextPhone,
+            connectedProfileName: nextProfileName,
+            whatsappConnected: nextWhatsappConnected,
+            whatsappDisplayPhone: nextDisplayPhone,
+          },
+        });
+      }
+
+      connectedPhone = nextPhone;
+      connectedProfileName = nextProfileName;
     } catch {
       // Si el nodo Evolution tarda en responder, devolvemos el último estado persistido en Supabase
     }
@@ -165,7 +206,9 @@ export async function GET(request: Request) {
       instanceName,
       qrStatus,
       connectedPhone,
+      connectedProfileName,
       qrCodeBase64,
+      qrCode,
       dailyOutboundCount: workspace.dailyOutboundCount,
     });
   } catch {

@@ -1,3 +1,5 @@
+import { normalizePhone } from "@/lib/utils";
+
 export type WhatsAppConnectionType = "meta_cloud" | "evolution_qr";
 export type EvolutionQrStatus = "disconnected" | "connecting" | "connected" | "banned_risk";
 
@@ -9,6 +11,7 @@ export interface EvolutionInstanceRecord {
   evolutionInstanceName: string | null;
   qrStatus: string;
   connectedPhone: string | null;
+  connectedProfileName: string | null;
   lastMessageSentAt: Date | null;
   dailyOutboundCount: number;
   dailyOutboundResetAt: Date | null;
@@ -53,9 +56,23 @@ export interface EvolutionWebhookPayload {
   data?: {
     state?: string;
     statusReason?: number;
+    wuid?: string;
+    ownerJid?: string;
+    number?: string;
+    profileName?: string;
+    instance?:
+      | string
+      | {
+          wuid?: string;
+          owner?: string;
+          ownerJid?: string;
+          profileName?: string;
+          state?: string;
+        };
     qrcode?: {
       base64?: string;
       code?: string;
+      pairingCode?: string;
     };
     key?: EvolutionMessageKey;
     pushName?: string;
@@ -199,4 +216,254 @@ export function getDefaultEvolutionConfig(): {
   const serverUrl = process.env.DEFAULT_EVOLUTION_SERVER_URL?.trim().replace(/\/+$/, "") || null;
   const apiKey = process.env.DEFAULT_EVOLUTION_API_KEY?.trim() || null;
   return { serverUrl, apiKey };
+}
+
+/**
+ * Extrae el número telefónico real desde un JID o wuid de WhatsApp/Baileys
+ * (ej. "584121234567:42@s.whatsapp.net" -> "584121234567").
+ */
+export function extractPhoneFromJid(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const beforeAt = trimmed.split("@")[0] || "";
+  const beforeColon = beforeAt.split(":")[0] || "";
+  const normalized = normalizePhone(beforeColon);
+  return normalized && normalized.length >= 7 ? normalized : null;
+}
+
+/**
+ * Normaliza un QR en Base64 asegurando exactamente un prefijo `data:image/png;base64,`
+ * (evita prefijos duplicados como `data:image/png;base64,data:image/png;base64,...`).
+ */
+export function normalizeQrBase64(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  // Eliminar cualquier repetición del prefijo data:image/...;base64,
+  const stripped = trimmed.replace(/^(?:data:image\/[a-zA-Z0-9.+-]+;base64,\s*)+/i, "").trim();
+  if (stripped.length < 30) return null;
+
+  const mimeMatch = trimmed.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,/i);
+  const mime = mimeMatch ? mimeMatch[1] : "image/png";
+  return `data:${mime};base64,${stripped}`;
+}
+
+/**
+ * Extrae el QR en Base64 (sanitizado), el string `code` crudo y `pairingCode`
+ * desde respuestas de `/instance/create` o `/instance/connect/{instance}`.
+ */
+export function extractEvolutionQr(payload: Record<string, unknown>): {
+  qrCodeBase64: string | null;
+  qrCode: string | null;
+  pairingCode: string | null;
+} {
+  const qrcodeObj =
+    payload.qrcode && typeof payload.qrcode === "object"
+      ? (payload.qrcode as Record<string, unknown>)
+      : undefined;
+
+  const qrCodeBase64 =
+    normalizeQrBase64(payload.base64) || normalizeQrBase64(qrcodeObj?.base64) || null;
+
+  const rawCodeCandidate =
+    typeof payload.code === "string" && payload.code.trim().length > 10
+      ? payload.code.trim()
+      : typeof qrcodeObj?.code === "string" && qrcodeObj.code.trim().length > 10
+        ? qrcodeObj.code.trim()
+        : null;
+
+  const pairingCode =
+    typeof payload.pairingCode === "string" && payload.pairingCode.trim()
+      ? payload.pairingCode.trim()
+      : typeof qrcodeObj?.pairingCode === "string" && qrcodeObj.pairingCode.trim()
+        ? qrcodeObj.pairingCode.trim()
+        : null;
+
+  return { qrCodeBase64, qrCode: rawCodeCandidate, pairingCode };
+}
+
+/**
+ * Construye el `src` seguro para renderizar el QR en `<img>`:
+ * - Si hay `qrCodeBase64`, lo normaliza sin duplicar el prefijo `data:image/png;base64,`.
+ * - Si viene vacío y existe el string `qrCode` crudo, aplica `encodeURIComponent()`
+ *   para que caracteres como `+`, `/`, `=` o `,` no corten el código QR.
+ */
+export function buildQrImageSrc(
+  qrCodeBase64?: string | null,
+  qrCode?: string | null
+): string | null {
+  const normalizedBase64 = normalizeQrBase64(qrCodeBase64);
+  if (normalizedBase64) return normalizedBase64;
+  if (typeof qrCode === "string" && qrCode.trim().length > 10) {
+    return `https://api.qrserver.com/v1/create-qr-code/?size=260x260&margin=10&data=${encodeURIComponent(
+      qrCode.trim()
+    )}`;
+  }
+  return null;
+}
+
+export function resolveEvolutionWebhookUrl(request?: Request): string {
+  const explicitWebhook = process.env.EVOLUTION_WEBHOOK_URL?.trim();
+  if (explicitWebhook) {
+    const normalized = explicitWebhook.startsWith("http")
+      ? explicitWebhook
+      : `https://${explicitWebhook}`;
+    const clean = normalized.replace(/\/+$/, "");
+    return clean.endsWith("/api/webhooks/evolution")
+      ? clean
+      : `${clean}/api/webhooks/evolution`;
+  }
+
+  const rawBase =
+    process.env.NEXT_PUBLIC_APP_URL?.trim() ||
+    process.env.APP_URL?.trim() ||
+    request?.headers.get("origin") ||
+    "https://tuappideal.store";
+  const normalized = rawBase.startsWith("http") ? rawBase : `https://${rawBase}`;
+  return `${normalized.replace(/\/+$/, "")}/api/webhooks/evolution`;
+}
+
+export function buildEvolutionWebhookConfig(webhookUrl: string, webhookSecret?: string) {
+  const secret = (webhookSecret ?? process.env.EVOLUTION_WEBHOOK_SECRET ?? "").trim();
+  return {
+    enabled: true,
+    url: webhookUrl,
+    webhookByEvents: false,
+    webhookBase64: false,
+    ...(secret ? { headers: { "x-evolution-webhook-secret": secret } } : {}),
+    events: ["MESSAGES_UPSERT", "CONNECTION_UPDATE", "QRCODE_UPDATED"],
+  };
+}
+
+export interface EvolutionInstanceDetails {
+  phone: string | null;
+  profileName: string | null;
+  state: string | null;
+  notFound: boolean;
+}
+
+/**
+ * Consulta `/instance/fetchInstances?instanceName=...` para obtener el número real
+ * (`ownerJid` / `wuid` / `number`) y `profileName` actuales de la instancia.
+ */
+export async function fetchEvolutionInstanceDetails(
+  serverUrl: string,
+  apiKey: string,
+  instanceName: string
+): Promise<EvolutionInstanceDetails> {
+  try {
+    const res = await fetch(
+      `${serverUrl.replace(/\/+$/, "")}/instance/fetchInstances?instanceName=${encodeURIComponent(
+        instanceName
+      )}`,
+      {
+        headers: { apikey: apiKey },
+        signal: AbortSignal.timeout(6000),
+      }
+    );
+
+    if (res.status === 404) {
+      return { phone: null, profileName: null, state: null, notFound: true };
+    }
+    if (!res.ok) {
+      return { phone: null, profileName: null, state: null, notFound: false };
+    }
+
+    const raw = (await res.json().catch(() => [])) as unknown;
+    const list = Array.isArray(raw) ? raw : raw && typeof raw === "object" ? [raw] : [];
+    const entry = list.find((item) => {
+      if (!item || typeof item !== "object") return false;
+      const rec = item as Record<string, unknown>;
+      const nested =
+        rec.instance && typeof rec.instance === "object"
+          ? (rec.instance as Record<string, unknown>)
+          : undefined;
+      const name = (rec.name || rec.instanceName || nested?.instanceName || "") as string;
+      return !name || name === instanceName;
+    }) as Record<string, unknown> | undefined;
+
+    if (!entry) {
+      return { phone: null, profileName: null, state: null, notFound: list.length === 0 };
+    }
+
+    const nested =
+      entry.instance && typeof entry.instance === "object"
+        ? (entry.instance as Record<string, unknown>)
+        : undefined;
+
+    const rawOwner =
+      entry.ownerJid ||
+      entry.wuid ||
+      entry.number ||
+      nested?.ownerJid ||
+      nested?.wuid ||
+      nested?.owner ||
+      "";
+    const phone = extractPhoneFromJid(rawOwner);
+
+    const rawProfile = entry.profileName || nested?.profileName;
+    const profileName =
+      typeof rawProfile === "string" && rawProfile.trim().length > 0 ? rawProfile.trim() : null;
+
+    const rawState = entry.connectionStatus || entry.state || nested?.state || nested?.status;
+    const state = typeof rawState === "string" ? rawState.toLowerCase() : null;
+
+    return { phone, profileName, state, notFound: false };
+  } catch {
+    return { phone: null, profileName: null, state: null, notFound: false };
+  }
+}
+
+/**
+ * Crea una instancia en Evolution API v2 con la configuración anti-baneo y webhook estándar.
+ */
+export async function createEvolutionInstanceOnServer(params: {
+  serverUrl: string;
+  apiKey: string;
+  instanceName: string;
+  webhookUrl: string;
+  webhookSecret?: string;
+}): Promise<{
+  ok: boolean;
+  status: number;
+  data: Record<string, unknown>;
+  qrCodeBase64: string | null;
+  qrCode: string | null;
+  pairingCode: string | null;
+}> {
+  const cleanUrl = params.serverUrl.replace(/\/+$/, "");
+  const webhookConfig = buildEvolutionWebhookConfig(params.webhookUrl, params.webhookSecret);
+
+  const res = await fetch(`${cleanUrl}/instance/create`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      apikey: params.apiKey,
+    },
+    body: JSON.stringify({
+      instanceName: params.instanceName,
+      qrcode: true,
+      integration: "WHATSAPP-BAILEYS",
+      rejectCall: true,
+      groupsIgnore: true,
+      alwaysOnline: false,
+      readMessages: false,
+      readStatus: false,
+      syncFullHistory: false,
+      webhook: webhookConfig,
+    }),
+    signal: AbortSignal.timeout(15000),
+  });
+
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  const extracted = extractEvolutionQr(data);
+
+  return {
+    ok: res.ok,
+    status: res.status,
+    data,
+    ...extracted,
+  };
 }

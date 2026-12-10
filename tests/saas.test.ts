@@ -43,7 +43,11 @@ import {
 } from "@/lib/whatsapp/evolution-sender";
 import {
   buildEvolutionInstanceName,
+  buildQrImageSrc,
   extractEvolutionMessageContent,
+  extractEvolutionQr,
+  extractPhoneFromJid,
+  normalizeQrBase64,
   resolveEvolutionSender,
 } from "@/lib/whatsapp/evolution-types";
 
@@ -672,8 +676,14 @@ describe("12. Evolution API v2 (Multi-Tenant QR & Anti-Ban Protections)", () => 
     expect(webhookSrc).toContain("CONTACT_RATE_LIMIT");
     expect(webhookSrc).toContain('remoteJid.endsWith("@g.us")');
     expect(webhookSrc).toContain('remoteJid === "status@broadcast"');
-    expect(instanceSrc).toContain("webhookBase64: false");
-    expect(instanceSrc).toContain("EVOLUTION_WEBHOOK_URL");
+    const evolutionTypesSrc = fs.readFileSync(
+      path.join(process.cwd(), "src/lib/whatsapp/evolution-types.ts"),
+      "utf8"
+    );
+    expect(instanceSrc).toContain("buildEvolutionWebhookConfig");
+    expect(instanceSrc).toContain("resolveEvolutionWebhookUrl");
+    expect(evolutionTypesSrc).toContain("webhookBase64: false");
+    expect(evolutionTypesSrc).toContain("EVOLUTION_WEBHOOK_URL");
     expect(engineSrc).toContain("lastBotReplyAt: new Date()");
   });
 });
@@ -750,5 +760,37 @@ describe("13. Strict 7-Day Trial Paywall & Concurrent Session Eviction (UserSess
     createSpy.mockRestore();
     deleteManySpy.mockRestore();
     findManySpy.mockRestore();
+  });
+});
+
+describe("14. Evolution QR Normalization, encodeURIComponent & JID Extraction", () => {
+  it("prevents duplicate data:image/png;base64, prefix and handles empty base64", () => {
+    const rawB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    expect(normalizeQrBase64(rawB64)).toBe(`data:image/png;base64,${rawB64}`);
+    expect(normalizeQrBase64(`data:image/png;base64,${rawB64}`)).toBe(
+      `data:image/png;base64,${rawB64}`
+    );
+    expect(normalizeQrBase64(`data:image/png;base64,data:image/png;base64,${rawB64}`)).toBe(
+      `data:image/png;base64,${rawB64}`
+    );
+    expect(normalizeQrBase64("")).toBeNull();
+    expect(normalizeQrBase64("data:image/png;base64,")).toBeNull();
+  });
+
+  it("encodes raw QR code string with encodeURIComponent when base64 is empty", () => {
+    const rawCode = "2@abc+def/ghi=jkl,mno+1234567890";
+    const src = buildQrImageSrc(null, rawCode);
+    expect(src).toContain(encodeURIComponent(rawCode));
+    expect(src).not.toContain("+def/");
+
+    const extracted = extractEvolutionQr({ qrcode: { base64: "", code: rawCode } });
+    expect(extracted.qrCodeBase64).toBeNull();
+    expect(extracted.qrCode).toBe(rawCode);
+  });
+
+  it("extracts real phone number from Baileys wuid/ownerJid including device suffix", () => {
+    expect(extractPhoneFromJid("584121234567:42@s.whatsapp.net")).toBe("584121234567");
+    expect(extractPhoneFromJid("584241765136@s.whatsapp.net")).toBe("584241765136");
+    expect(extractPhoneFromJid("")).toBeNull();
   });
 });

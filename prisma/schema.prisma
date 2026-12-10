@@ -39,6 +39,7 @@ model Workspace {
   evolutionInstanceName String?   @unique @map("evolution_instance_name")
   qrStatus              String    @default("disconnected") @map("qr_status") // disconnected | connecting | connected | banned_risk
   connectedPhone        String?   @map("connected_phone")
+  connectedProfileName  String?   @map("connected_profile_name")
   lastMessageSentAt     DateTime? @map("last_message_sent_at")
   dailyOutboundCount    Int       @default(0) @map("daily_outbound_count")
   dailyOutboundResetAt  DateTime? @map("daily_outbound_reset_at")

@@ -3,50 +3,19 @@ import { prisma } from "@/lib/prisma";
 import { requireWorkspaceAdmin } from "@/lib/auth";
 import {
   buildEvolutionInstanceName,
+  buildEvolutionWebhookConfig,
+  createEvolutionInstanceOnServer,
+  extractEvolutionQr,
   getDefaultEvolutionConfig,
+  resolveEvolutionWebhookUrl,
 } from "@/lib/whatsapp/evolution-types";
 
 export const dynamic = "force-dynamic";
 
-function resolveWebhookUrl(request: Request): string {
-  const explicitWebhook = process.env.EVOLUTION_WEBHOOK_URL?.trim();
-  if (explicitWebhook) {
-    const normalized = explicitWebhook.startsWith("http")
-      ? explicitWebhook
-      : `https://${explicitWebhook}`;
-    const clean = normalized.replace(/\/+$/, "");
-    return clean.endsWith("/api/webhooks/evolution")
-      ? clean
-      : `${clean}/api/webhooks/evolution`;
-  }
-
-  const rawBase =
-    process.env.NEXT_PUBLIC_APP_URL?.trim() ||
-    process.env.APP_URL?.trim() ||
-    request.headers.get("origin") ||
-    "https://tuappideal.store";
-  const normalized = rawBase.startsWith("http") ? rawBase : `https://${rawBase}`;
-  return `${normalized.replace(/\/+$/, "")}/api/webhooks/evolution`;
-}
-
-function extractQrBase64(payload: Record<string, unknown>): string | null {
-  const direct = payload.base64;
-  if (typeof direct === "string" && direct.length > 30) {
-    return direct.startsWith("data:image") ? direct : `data:image/png;base64,${direct}`;
-  }
-  const qrcodeObj = payload.qrcode as Record<string, unknown> | undefined;
-  if (qrcodeObj && typeof qrcodeObj.base64 === "string" && qrcodeObj.base64.length > 30) {
-    return qrcodeObj.base64.startsWith("data:image")
-      ? qrcodeObj.base64
-      : `data:image/png;base64,${qrcodeObj.base64}`;
-  }
-  return null;
-}
-
 /**
  * POST /api/evolution/instance
- * Crea una instancia aislada en Evolution API v2 (WHATSAPP-BAILEYS),
- * configura el webhook y devuelve el código QR en Base64.
+ * Crea (o recrea si fue eliminada) una instancia aislada en Evolution API v2 (WHATSAPP-BAILEYS),
+ * configura el webhook, limpia cualquier dato de número previo y devuelve el QR (base64 y/o code).
  */
 export async function POST(request: Request) {
   try {
@@ -89,47 +58,25 @@ export async function POST(request: Request) {
     }
 
     const instanceName = workspace.evolutionInstanceName || buildEvolutionInstanceName(workspaceId);
-    const webhookUrl = resolveWebhookUrl(request);
+    const webhookUrl = resolveEvolutionWebhookUrl(request);
     const webhookSecret = process.env.EVOLUTION_WEBHOOK_SECRET?.trim() || "";
-
-    // Payload estricto compatible con Evolution API v2.3.8 (sin claves extra que disparen 400)
-    const webhookConfig = {
-      enabled: true,
-      url: webhookUrl,
-      webhookByEvents: false,
-      webhookBase64: false,
-      ...(webhookSecret ? { headers: { "x-evolution-webhook-secret": webhookSecret } } : {}),
-      events: ["MESSAGES_UPSERT", "CONNECTION_UPDATE", "QRCODE_UPDATED"],
-    };
+    const webhookConfig = buildEvolutionWebhookConfig(webhookUrl, webhookSecret);
 
     // 1. Intentar crear instancia nueva en Evolution API v2 (sin binarios Base64 en webhooks)
-    const createRes = await fetch(`${serverUrl}/instance/create`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        apikey: apiKey,
-      },
-      body: JSON.stringify({
-        instanceName,
-        qrcode: true,
-        integration: "WHATSAPP-BAILEYS",
-        rejectCall: true,
-        groupsIgnore: true,
-        alwaysOnline: false,
-        readMessages: false,
-        readStatus: false,
-        syncFullHistory: false,
-        webhook: webhookConfig,
-      }),
-      signal: AbortSignal.timeout(15000),
+    let createResult = await createEvolutionInstanceOnServer({
+      serverUrl,
+      apiKey,
+      instanceName,
+      webhookUrl,
+      webhookSecret,
     });
 
-    const createData = (await createRes.json().catch(() => ({}))) as Record<string, unknown>;
-    let qrCodeBase64 = extractQrBase64(createData);
-    let pairingCode = typeof createData.pairingCode === "string" ? createData.pairingCode : null;
+    let qrCodeBase64 = createResult.qrCodeBase64;
+    let qrCode = createResult.qrCode;
+    let pairingCode = createResult.pairingCode;
 
-    // Si la instancia ya existía en el nodo Evolution, pedimos un QR fresco y reforzamos el webhook
-    if (!createRes.ok || !qrCodeBase64) {
+    // 2. Si la instancia ya existía o no devolvió QR en el primer segundo, consultar /instance/connect
+    if (!createResult.ok || (!qrCodeBase64 && !qrCode)) {
       const connectRes = await fetch(
         `${serverUrl}/instance/connect/${encodeURIComponent(instanceName)}`,
         {
@@ -141,15 +88,35 @@ export async function POST(request: Request) {
 
       if (connectRes.ok) {
         const connectData = (await connectRes.json().catch(() => ({}))) as Record<string, unknown>;
-        qrCodeBase64 = extractQrBase64(connectData) || qrCodeBase64;
-        if (typeof connectData.pairingCode === "string") {
-          pairingCode = connectData.pairingCode;
+        const extracted = extractEvolutionQr(connectData);
+        qrCodeBase64 = extracted.qrCodeBase64 || qrCodeBase64;
+        qrCode = extracted.qrCode || qrCode;
+        pairingCode = extracted.pairingCode || pairingCode;
+      } else if (connectRes.status === 404) {
+        // La instancia fue borrada manualmente en Evolution API: recrearla automáticamente
+        createResult = await createEvolutionInstanceOnServer({
+          serverUrl,
+          apiKey,
+          instanceName,
+          webhookUrl,
+          webhookSecret,
+        });
+        qrCodeBase64 = createResult.qrCodeBase64 || qrCodeBase64;
+        qrCode = createResult.qrCode || qrCode;
+        pairingCode = createResult.pairingCode || pairingCode;
+
+        if (!createResult.ok) {
+          const errMsg =
+            (typeof createResult.data.message === "string" && createResult.data.message) ||
+            (typeof createResult.data.error === "string" && createResult.data.error) ||
+            `Error recreando instancia en Evolution API (${createResult.status})`;
+          return NextResponse.json({ error: errMsg }, { status: 502 });
         }
-      } else if (!createRes.ok) {
+      } else if (!createResult.ok) {
         const errMsg =
-          (typeof createData.message === "string" && createData.message) ||
-          (typeof createData.error === "string" && createData.error) ||
-          `Error creando instancia en Evolution API (${createRes.status})`;
+          (typeof createResult.data.message === "string" && createResult.data.message) ||
+          (typeof createResult.data.error === "string" && createResult.data.error) ||
+          `Error creando instancia en Evolution API (${createResult.status})`;
         return NextResponse.json({ error: errMsg }, { status: 502 });
       }
 
@@ -176,6 +143,7 @@ export async function POST(request: Request) {
       }
     }
 
+    // Limpiar cualquier dato residual de un número anterior al iniciar nueva vinculación
     await prisma.workspace.update({
       where: { id: workspaceId },
       data: {
@@ -184,6 +152,10 @@ export async function POST(request: Request) {
         evolutionApiKey: apiKey,
         evolutionInstanceName: instanceName,
         qrStatus: "connecting",
+        whatsappConnected: false,
+        connectedPhone: null,
+        connectedProfileName: null,
+        whatsappDisplayPhone: null,
       },
     });
 
@@ -192,6 +164,7 @@ export async function POST(request: Request) {
       instanceName,
       qrStatus: "connecting",
       qrCodeBase64,
+      qrCode,
       pairingCode,
       webhookUrl,
     });
@@ -212,7 +185,8 @@ export async function POST(request: Request) {
 
 /**
  * DELETE /api/evolution/instance?businessId=...
- * Desconecta (logout) y elimina limpiamente la instancia en Evolution API.
+ * Desconecta (logout) y elimina limpiamente la instancia en Evolution API,
+ * borrando cualquier dato del número anterior en la base de datos.
  */
 export async function DELETE(request: Request) {
   try {
@@ -262,6 +236,7 @@ export async function DELETE(request: Request) {
       data: {
         qrStatus: "disconnected",
         connectedPhone: null,
+        connectedProfileName: null,
         whatsappConnected: false,
         whatsappDisplayPhone: null,
       },

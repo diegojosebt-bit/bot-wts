@@ -19,6 +19,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { BotWtsLogo } from "@/components/brand/bot-wts-icon";
 import { formatPhoneDisplay } from "@/lib/utils";
+import { buildQrImageSrc } from "@/lib/whatsapp/evolution-types";
 
 interface EvolutionStatusResponse {
   configured: boolean;
@@ -26,38 +27,49 @@ interface EvolutionStatusResponse {
   instanceName: string | null;
   qrStatus: "disconnected" | "connecting" | "connected" | "banned_risk" | string;
   connectedPhone: string | null;
+  connectedProfileName: string | null;
   qrCodeBase64: string | null;
+  qrCode: string | null;
   dailyOutboundCount: number;
 }
 
 const QR_REFRESH_SECONDS = 35;
+const QR_POLL_INTERVAL_MS = 3000;
 
 export function EvolutionQrCard({ onConnected }: { onConnected?: () => void }) {
   const [status, setStatus] = useState<EvolutionStatusResponse | null>(null);
-  const [qrBase64, setQrBase64] = useState<string | null>(null);
+  const [qrImageSrc, setQrImageSrc] = useState<string | null>(null);
+  const [waitingForQr, setWaitingForQr] = useState(false);
   const [countdown, setCountdown] = useState<number>(QR_REFRESH_SECONDS);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
   const wasConnectedRef = useRef(false);
+  const pollInFlightRef = useRef(false);
 
   const fetchStatus = useCallback(
     async (refreshQr = false) => {
+      if (pollInFlightRef.current) return;
+      pollInFlightRef.current = true;
       try {
         const res = await fetch(
-          `/api/evolution/instance/status${refreshQr ? "?refreshQr=1" : ""}`
+          `/api/evolution/instance/status${refreshQr ? "?refreshQr=1" : ""}`,
+          { cache: "no-store" }
         );
         if (!res.ok) return;
         const data = (await res.json()) as EvolutionStatusResponse;
         setStatus(data);
 
-        if (data.qrCodeBase64) {
-          setQrBase64(data.qrCodeBase64);
+        const nextQrSrc = buildQrImageSrc(data.qrCodeBase64, data.qrCode);
+        if (nextQrSrc) {
+          setQrImageSrc(nextQrSrc);
+          setWaitingForQr(false);
           setCountdown(QR_REFRESH_SECONDS);
         }
 
         if (data.qrStatus === "connected") {
-          setQrBase64(null);
+          setQrImageSrc(null);
+          setWaitingForQr(false);
           if (!wasConnectedRef.current) {
             wasConnectedRef.current = true;
             onConnected?.();
@@ -66,6 +78,7 @@ export function EvolutionQrCard({ onConnected }: { onConnected?: () => void }) {
           wasConnectedRef.current = false;
         }
       } finally {
+        pollInFlightRef.current = false;
         setLoading(false);
       }
     },
@@ -73,25 +86,38 @@ export function EvolutionQrCard({ onConnected }: { onConnected?: () => void }) {
   );
 
   useEffect(() => {
-    fetchStatus(false);
+    void fetchStatus(false);
   }, [fetchStatus]);
 
-  // Polling de estado cada 4s mientras el QR esté visible en pantalla
+  // Polling cada 3s a /instance/connect/{instance} cuando Evolution devolvió base64 vacío en el primer segundo
   useEffect(() => {
-    if (!qrBase64 || status?.qrStatus === "connected") return;
+    if (!waitingForQr || qrImageSrc || status?.qrStatus === "connected") return;
+
+    const qrWaitTimer = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void fetchStatus(true);
+      }
+    }, QR_POLL_INTERVAL_MS);
+
+    return () => clearInterval(qrWaitTimer);
+  }, [waitingForQr, qrImageSrc, status?.qrStatus, fetchStatus]);
+
+  // Polling de estado cada 3s mientras el QR esté visible en pantalla para detectar el escaneo
+  useEffect(() => {
+    if (!qrImageSrc || status?.qrStatus === "connected") return;
 
     const statusTimer = setInterval(() => {
       if (document.visibilityState === "visible") {
         void fetchStatus(false);
       }
-    }, 4000);
+    }, QR_POLL_INTERVAL_MS);
 
     return () => clearInterval(statusTimer);
-  }, [qrBase64, status?.qrStatus, fetchStatus]);
+  }, [qrImageSrc, status?.qrStatus, fetchStatus]);
 
   // Temporizador visual de renovación automática cada 35 segundos
   useEffect(() => {
-    if (!qrBase64 || status?.qrStatus === "connected") return;
+    if (!qrImageSrc || status?.qrStatus === "connected") return;
 
     const tick = setInterval(() => {
       setCountdown((prev) => {
@@ -104,10 +130,12 @@ export function EvolutionQrCard({ onConnected }: { onConnected?: () => void }) {
     }, 1000);
 
     return () => clearInterval(tick);
-  }, [qrBase64, status?.qrStatus, fetchStatus]);
+  }, [qrImageSrc, status?.qrStatus, fetchStatus]);
 
   async function handleGenerateQr() {
     setGenerating(true);
+    setQrImageSrc(null);
+    setWaitingForQr(true);
     try {
       const res = await fetch("/api/evolution/instance", {
         method: "POST",
@@ -116,25 +144,36 @@ export function EvolutionQrCard({ onConnected }: { onConnected?: () => void }) {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
+        setWaitingForQr(false);
         toast.error(data.error || "No se pudo generar el código QR");
         return;
       }
-      if (data.qrCodeBase64) {
-        setQrBase64(data.qrCodeBase64);
+
+      const initialQrSrc = buildQrImageSrc(data.qrCodeBase64, data.qrCode);
+      if (initialQrSrc) {
+        setQrImageSrc(initialQrSrc);
+        setWaitingForQr(false);
         setCountdown(QR_REFRESH_SECONDS);
         toast.success("Código QR listo. Escanéalo desde WhatsApp.");
       } else {
-        await fetchStatus(true);
+        // Evolution API devolvió base64 vacío en el primer segundo: el polling cada 3s pedirá /instance/connect
+        toast.info("Preparando código QR... aparecerá en unos segundos.");
       }
+
       setStatus((prev) => ({
         configured: true,
         connectionType: "evolution_qr",
         instanceName: data.instanceName || prev?.instanceName || null,
         qrStatus: "connecting",
-        connectedPhone: prev?.connectedPhone || null,
+        connectedPhone: null,
+        connectedProfileName: null,
         qrCodeBase64: data.qrCodeBase64 || null,
+        qrCode: data.qrCode || null,
         dailyOutboundCount: prev?.dailyOutboundCount || 0,
       }));
+    } catch {
+      setWaitingForQr(false);
+      toast.error("Error de conexión al generar el código QR");
     } finally {
       setGenerating(false);
     }
@@ -148,8 +187,21 @@ export function EvolutionQrCard({ onConnected }: { onConnected?: () => void }) {
         toast.error("No se pudo desconectar WhatsApp");
         return;
       }
-      setQrBase64(null);
+      setQrImageSrc(null);
+      setWaitingForQr(false);
       wasConnectedRef.current = false;
+      setStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              qrStatus: "disconnected",
+              connectedPhone: null,
+              connectedProfileName: null,
+              qrCodeBase64: null,
+              qrCode: null,
+            }
+          : prev
+      );
       toast.success("WhatsApp desconectado y sesión limpiada");
       await fetchStatus(false);
     } finally {
@@ -169,6 +221,7 @@ export function EvolutionQrCard({ onConnected }: { onConnected?: () => void }) {
   }
 
   const isConnected = status?.qrStatus === "connected";
+  const isWaitingScan = Boolean(qrImageSrc || waitingForQr);
 
   return (
     <Card className="border-slate-200 shadow-xs">
@@ -183,7 +236,7 @@ export function EvolutionQrCard({ onConnected }: { onConnected?: () => void }) {
           </CardDescription>
         </div>
         <Badge
-          variant={isConnected ? "success" : qrBase64 ? "default" : "secondary"}
+          variant={isConnected ? "success" : isWaitingScan ? "default" : "secondary"}
           className="gap-1.5 py-1 px-2.5 self-start sm:self-center shrink-0"
         >
           {isConnected ? (
@@ -191,10 +244,10 @@ export function EvolutionQrCard({ onConnected }: { onConnected?: () => void }) {
               <Wifi className="h-3 w-3" />
               Conectado
             </>
-          ) : qrBase64 ? (
+          ) : isWaitingScan ? (
             <>
               <Loader2 className="h-3 w-3 animate-spin" />
-              Esperando escaneo
+              {qrImageSrc ? "Esperando escaneo" : "Generando QR..."}
             </>
           ) : (
             <>
@@ -233,13 +286,20 @@ export function EvolutionQrCard({ onConnected }: { onConnected?: () => void }) {
                   <Smartphone className="h-4 w-4 text-emerald-600" />
                   WhatsApp vinculado y respondiendo
                 </div>
-                <div className="text-xs text-emerald-800">
-                  Número activo:{" "}
-                  <strong>
-                    {status?.connectedPhone
-                      ? formatPhoneDisplay(status.connectedPhone)
-                      : "Vinculado por QR"}
-                  </strong>
+                <div className="text-xs text-emerald-800 space-y-0.5">
+                  <div>
+                    Número activo:{" "}
+                    <strong>
+                      {status?.connectedPhone
+                        ? formatPhoneDisplay(status.connectedPhone)
+                        : "Vinculado por QR"}
+                    </strong>
+                  </div>
+                  {status?.connectedProfileName && (
+                    <div>
+                      Perfil de WhatsApp: <strong>{status.connectedProfileName}</strong>
+                    </div>
+                  )}
                 </div>
               </div>
               <Button
@@ -273,13 +333,13 @@ export function EvolutionQrCard({ onConnected }: { onConnected?: () => void }) {
               </span>
             </div>
           </div>
-        ) : qrBase64 ? (
+        ) : qrImageSrc ? (
           <div className="rounded-2xl border border-blue-200 bg-blue-50/30 p-4 sm:p-6 flex flex-col md:flex-row items-center gap-6">
             <div className="flex flex-col items-center gap-2.5 shrink-0">
               <div className="rounded-2xl bg-white p-3 border border-slate-200 shadow-sm">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
-                  src={qrBase64}
+                  src={qrImageSrc}
                   alt="Código QR para vincular WhatsApp"
                   className="h-56 w-56 sm:h-60 sm:w-60 object-contain"
                 />
@@ -334,7 +394,7 @@ export function EvolutionQrCard({ onConnected }: { onConnected?: () => void }) {
                   size="sm"
                   variant="outline"
                   className="min-h-9"
-                  onClick={() => fetchStatus(true)}
+                  onClick={() => void fetchStatus(true)}
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
                   Refrescar QR ahora
@@ -344,12 +404,36 @@ export function EvolutionQrCard({ onConnected }: { onConnected?: () => void }) {
                   size="sm"
                   variant="ghost"
                   className="min-h-9 text-slate-500"
-                  onClick={() => setQrBase64(null)}
+                  onClick={() => {
+                    setQrImageSrc(null);
+                    setWaitingForQr(false);
+                  }}
                 >
                   Cancelar
                 </Button>
               </div>
             </div>
+          </div>
+        ) : waitingForQr ? (
+          <div className="rounded-2xl border border-blue-200 bg-blue-50/40 p-6 flex flex-col items-center justify-center gap-3 text-center">
+            <Loader2 className="h-8 w-8 animate-spin text-[#2563EB]" />
+            <div className="space-y-1">
+              <div className="text-sm font-semibold text-slate-900">
+                Preparando tu código QR...
+              </div>
+              <p className="text-xs text-slate-500 max-w-sm">
+                Estamos iniciando la sesión en el servidor de WhatsApp. Consultaremos automáticamente cada 3 segundos hasta que el código esté listo.
+              </p>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="text-slate-500"
+              onClick={() => setWaitingForQr(false)}
+            >
+              Cancelar
+            </Button>
           </div>
         ) : (
           <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">

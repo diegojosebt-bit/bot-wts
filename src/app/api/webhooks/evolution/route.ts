@@ -6,6 +6,9 @@ import { checkRateLimit } from "@/lib/rate-limit";
 import { normalizePhone } from "@/lib/utils";
 import {
   extractEvolutionMessageContent,
+  extractPhoneFromJid,
+  fetchEvolutionInstanceDetails,
+  getDefaultEvolutionConfig,
   resolveEvolutionSender,
   type EvolutionWebhookPayload,
 } from "@/lib/whatsapp/evolution-types";
@@ -159,6 +162,9 @@ export async function POST(request: Request) {
         planExpiresAt: true,
         qrStatus: true,
         connectedPhone: true,
+        connectedProfileName: true,
+        evolutionServerUrl: true,
+        evolutionApiKey: true,
         aiConfig: {
           select: {
             enabled: true,
@@ -176,26 +182,84 @@ export async function POST(request: Request) {
     if (eventName === "CONNECTION_UPDATE") {
       const state = (body.data?.state || "").toLowerCase();
       if (state === "open") {
+        const nestedInst =
+          body.data?.instance && typeof body.data.instance === "object"
+            ? body.data.instance
+            : undefined;
+
+        let resolvedPhone = extractPhoneFromJid(
+          body.data?.ownerJid ||
+            body.data?.wuid ||
+            body.data?.number ||
+            nestedInst?.ownerJid ||
+            nestedInst?.wuid ||
+            nestedInst?.owner ||
+            ""
+        );
+
+        const rawProfile = body.data?.profileName || nestedInst?.profileName;
+        let resolvedProfileName =
+          typeof rawProfile === "string" && rawProfile.trim().length > 0
+            ? rawProfile.trim()
+            : null;
+
+        // Si el evento no incluyó ownerJid/wuid o profileName, consultar /instance/fetchInstances
+        if (!resolvedPhone || !resolvedProfileName) {
+          const defaults = getDefaultEvolutionConfig();
+          const serverUrl = (
+            body.server_url?.trim() ||
+            workspace.evolutionServerUrl ||
+            defaults.serverUrl ||
+            ""
+          ).replace(/\/+$/, "");
+          const apiKey = workspace.evolutionApiKey || defaults.apiKey || "";
+
+          if (serverUrl && apiKey) {
+            const details = await fetchEvolutionInstanceDetails(serverUrl, apiKey, instanceName);
+            if (!resolvedPhone && details.phone) {
+              resolvedPhone = details.phone;
+            }
+            if (!resolvedProfileName && details.profileName) {
+              resolvedProfileName = details.profileName;
+            }
+          }
+        }
+
+        // Sobrescribir siempre número real, profileName y estado (limpiando cualquier dato del número anterior)
         await prisma.workspace.update({
           where: { id: workspace.id },
           data: {
             connectionType: "evolution_qr",
             qrStatus: "connected",
             whatsappConnected: true,
+            connectedPhone: resolvedPhone,
+            connectedProfileName: resolvedProfileName,
+            whatsappDisplayPhone: resolvedPhone ? `+${resolvedPhone}` : null,
           },
         });
-      } else if (state === "close" || state === "closed") {
+      } else if (
+        state === "close" ||
+        state === "closed" ||
+        state === "disconnected" ||
+        state === "logout"
+      ) {
         await prisma.workspace.update({
           where: { id: workspace.id },
           data: {
             qrStatus: "disconnected",
             whatsappConnected: false,
+            connectedPhone: null,
+            connectedProfileName: null,
+            whatsappDisplayPhone: null,
           },
         });
       } else if (state === "connecting") {
         await prisma.workspace.update({
           where: { id: workspace.id },
-          data: { qrStatus: "connecting" },
+          data: {
+            qrStatus: "connecting",
+            whatsappConnected: false,
+          },
         });
       }
       return NextResponse.json({ received: true });
