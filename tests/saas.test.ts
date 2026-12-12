@@ -44,7 +44,7 @@ import {
 import {
   normalizeCatalogSyncSlug,
   verifyCatalogSyncSecret,
-} from "@/app/api/webhooks/catalog-sync/route";
+} from "@/lib/catalog-sync";
 import {
   buildEvolutionInstanceName,
   buildQrImageSrc,

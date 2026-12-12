@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { authErrorResponse, requireWorkspaceAdmin } from "@/lib/auth";
-import { normalizeCatalogSyncSlug } from "@/app/api/webhooks/catalog-sync/route";
+import { normalizeCatalogSyncSlug } from "@/lib/catalog-sync";
 
 const syncConfigSchema = z.object({
   catalogSyncSlug: z.string().trim().max(80).nullable(),
