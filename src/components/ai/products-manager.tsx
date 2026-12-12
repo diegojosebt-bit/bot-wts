@@ -14,7 +14,6 @@ import {
   AlertCircle,
   Search,
   ExternalLink,
-  Tag,
   Link2,
   Unlink,
 } from "lucide-react";
@@ -73,6 +72,16 @@ interface ProductsManagerProps {
   }) => void;
 }
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isDisplayableShortSku(sku: string | null | undefined): boolean {
+  if (!sku) return false;
+  const trimmed = sku.trim();
+  if (!trimmed || trimmed.length > 20) return false;
+  if (UUID_REGEX.test(trimmed)) return false;
+  return true;
+}
+
 function normalizeHeaderKey(raw: string): string {
   return raw
     .toLowerCase()
@@ -119,6 +128,7 @@ export function ProductsManager({
 
   // Mi Catálogo sync link state
   const [slugDraft, setSlugDraft] = useState(catalogSyncSlug || "");
+  const [editingSync, setEditingSync] = useState(false);
   const [savingSync, setSavingSync] = useState(false);
 
   useEffect(() => {
@@ -185,6 +195,34 @@ export function ProductsManager({
         (p.externalSku && p.externalSku.toLowerCase().includes(q))
     );
   }, [products, search]);
+
+  async function handleSaveSyncSlug(nextValue: string | null) {
+    setSavingSync(true);
+    try {
+      const res = await fetch("/api/products/sync-config", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ catalogSyncSlug: nextValue }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data.error || "No se pudo guardar el código de tienda");
+        return;
+      }
+      onSyncConfigChange({
+        catalogSyncSlug: data.catalogSyncSlug ?? null,
+        catalogLastSyncedAt: data.catalogLastSyncedAt ?? null,
+      });
+      setEditingSync(false);
+      toast.success(
+        data.catalogSyncSlug
+          ? `Tienda «${data.catalogSyncSlug}» vinculada con Mi Catálogo`
+          : "Vinculación con Mi Catálogo desconectada"
+      );
+    } finally {
+      setSavingSync(false);
+    }
+  }
 
   async function handleQuickAdd(e?: React.FormEvent) {
     e?.preventDefault();
@@ -590,121 +628,126 @@ export function ProductsManager({
     }
   }
 
-  async function handleSaveSyncSlug(nextValue: string | null) {
-    setSavingSync(true);
-    try {
-      const res = await fetch("/api/products/sync-config", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ catalogSyncSlug: nextValue }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        toast.error(data.error || "No se pudo guardar el código de tienda");
-        return;
-      }
-      onSyncConfigChange({
-        catalogSyncSlug: data.catalogSyncSlug ?? null,
-        catalogLastSyncedAt: data.catalogLastSyncedAt ?? null,
-      });
-      toast.success(
-        data.catalogSyncSlug
-          ? `Tienda «${data.catalogSyncSlug}» vinculada con Mi Catálogo`
-          : "Vinculación con Mi Catálogo desconectada"
-      );
-    } finally {
-      setSavingSync(false);
-    }
-  }
-
   return (
     <div className="space-y-4">
-      {/* Puente compacto de sincronización con Mi Catálogo */}
-      <div className="rounded-xl border border-slate-200/80 bg-white px-4 py-3 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="min-w-0 space-y-0.5">
-          <div className="flex items-center gap-2 flex-wrap">
-            <Link2 className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
-            <span className="text-xs font-semibold tracking-tight text-slate-900">
-              Puente con Mi Catálogo
+      {/* 1. Barra compacta «Puente con Mi Catálogo» */}
+      {catalogSyncSlug && !editingSync ? (
+        <div className="px-3.5 py-2.5 bg-slate-50/80 border border-slate-200/80 rounded-xl flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+            <span className="text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200/70 px-2 py-0.5 rounded-md">
+              Mi Catálogo conectado
             </span>
-            <Badge
-              variant={catalogSyncSlug ? "success" : "secondary"}
-              className="text-[10px] py-0 px-1.5"
-            >
-              {catalogSyncSlug ? "Vinculado" : "Sin vincular"}
-            </Badge>
+            <span className="font-mono text-xs font-semibold text-slate-800 bg-white px-2 py-0.5 rounded border border-slate-200/80">
+              {catalogSyncSlug}
+            </span>
             {catalogLastSyncedAt && (
               <span className="text-[11px] text-slate-500 tabular-nums">
-                · Última sync: {formatDateTimeES(catalogLastSyncedAt)}
+                Última sync: {formatDateTimeES(catalogLastSyncedAt)}
               </span>
             )}
           </div>
-          <p className="text-[11px] text-slate-500">
-            Ingresa el identificador (slug) de tu tienda en Mi Catálogo para actualizar precios y stock automáticamente.
-          </p>
-        </div>
-
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            const cleaned = slugDraft.trim();
-            if (!cleaned) {
-              toast.error("Escribe el slug de tu tienda (ej. mariche-movil)");
-              return;
-            }
-            void handleSaveSyncSlug(cleaned);
-          }}
-          className="flex items-center gap-1.5 shrink-0"
-        >
-          <Input
-            value={slugDraft}
-            onChange={(e) =>
-              setSlugDraft(
-                e.target.value
-                  .toLowerCase()
-                  .replace(/\s+/g, "-")
-                  .replace(/[^a-z0-9-]/g, "")
-              )
-            }
-            placeholder="ej. mariche-movil"
-            aria-label="Código slug de Mi Catálogo"
-            className="h-8 w-44 sm:w-48 text-xs font-mono bg-slate-50/70 border-slate-200/80"
-          />
           <Button
-            type="submit"
-            disabled={savingSync || slugDraft.trim() === (catalogSyncSlug || "")}
-            className="h-8 px-3 text-xs font-medium rounded-lg bg-[#2563EB] hover:bg-[#1A5FAD] text-white transition-all duration-150 active:scale-[0.98]"
+            type="button"
+            variant="ghost"
+            onClick={() => {
+              setSlugDraft(catalogSyncSlug);
+              setEditingSync(true);
+            }}
+            className="h-7 px-2 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 rounded-lg"
           >
-            {savingSync ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "Vincular"}
+            Cambiar
           </Button>
-          {catalogSyncSlug && (
-            <Button
-              type="button"
-              variant="outline"
-              disabled={savingSync}
-              onClick={() => void handleSaveSyncSlug(null)}
-              title="Desvincular tienda"
-              className="h-8 px-2 text-xs rounded-lg border-slate-200/80 text-slate-500 hover:text-rose-600 hover:bg-rose-50/60"
-            >
-              <Unlink className="w-3.5 h-3.5" />
-            </Button>
-          )}
-        </form>
-      </div>
+        </div>
+      ) : (
+        <div className="px-3.5 py-2.5 bg-slate-50/80 border border-slate-200/80 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2 min-w-0">
+            <Link2 className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+            <span className="text-xs font-semibold tracking-tight text-slate-800">
+              Puente con Mi Catálogo
+            </span>
+            <span className="text-[11px] text-slate-500 truncate hidden md:inline">
+              · Sincroniza precios y stock automáticamente usando tu slug de tienda
+            </span>
+          </div>
 
-      <Card className="border-slate-200/80 shadow-xs">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const cleaned = slugDraft.trim();
+              if (!cleaned) {
+                toast.error("Escribe el slug de tu tienda (ej. mariche-movil)");
+                return;
+              }
+              void handleSaveSyncSlug(cleaned);
+            }}
+            className="flex flex-wrap items-center gap-1.5 shrink-0"
+          >
+            <Input
+              value={slugDraft}
+              onChange={(e) =>
+                setSlugDraft(
+                  e.target.value
+                    .toLowerCase()
+                    .replace(/\s+/g, "-")
+                    .replace(/[^a-z0-9-]/g, "")
+                )
+              }
+              placeholder="ej. mariche-movil"
+              aria-label="Código slug de Mi Catálogo"
+              className="h-8 w-44 sm:w-48 text-xs font-mono bg-white border-slate-200/80"
+            />
+            <Button
+              type="submit"
+              disabled={savingSync || !slugDraft.trim()}
+              className="h-8 px-3 text-xs font-medium rounded-lg gap-1.5 bg-[#2563EB] hover:bg-[#1A5FAD] text-white transition-all duration-150 active:scale-[0.98]"
+            >
+              {savingSync ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "Vincular"}
+            </Button>
+            {catalogSyncSlug && (
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={savingSync}
+                  onClick={() => void handleSaveSyncSlug(null)}
+                  className="h-8 px-2.5 text-xs font-medium rounded-lg gap-1 border-rose-200 bg-white text-rose-600 hover:bg-rose-50"
+                >
+                  <Unlink className="w-3.5 h-3.5" />
+                  Desvincular
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={savingSync}
+                  onClick={() => {
+                    setSlugDraft(catalogSyncSlug);
+                    setEditingSync(false);
+                  }}
+                  className="h-8 px-2 text-xs text-slate-500 hover:text-slate-800 rounded-lg"
+                >
+                  Cancelar
+                </Button>
+              </>
+            )}
+          </form>
+        </div>
+      )}
+
+      {/* 2. Tarjeta «Productos e inventario» + Formulario de carga rápida */}
+      <Card className="bg-white border border-slate-200/80 shadow-xs rounded-xl">
         <CardHeader className="pb-3">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <div>
-              <CardTitle className="text-base tracking-tight font-semibold flex items-center gap-2">
-                <Package className="h-4 w-4 text-[#2563EB]" />
+              <CardTitle className="text-base tracking-tight font-semibold text-slate-900 flex items-center gap-2">
+                <Package className="w-4 h-4 text-[#2563EB]" />
                 Productos e inventario
                 <Badge variant="secondary" className="text-[11px] tabular-nums font-medium">
-                  {activeCount} activos
+                  {activeCount} {activeCount === 1 ? "activo" : "activos"}
                 </Badge>
               </CardTitle>
-              <CardDescription className="text-xs mt-0.5">
-                Carga productos con Enter o importa tu Excel de Mi Catálogo (0 IA). La IA cotizará precios, stock y enlaces directos.
+              <CardDescription className="text-xs mt-0.5 text-slate-500">
+                Añade con Enter o importa tu Excel (0 IA). Clic en cualquier celda para editar al instante.
               </CardDescription>
             </div>
 
@@ -713,7 +756,7 @@ export function ProductsManager({
                 type="button"
                 variant="outline"
                 onClick={handleDownloadExcelTemplate}
-                className="h-8 px-2.5 text-xs font-medium rounded-lg gap-1.5 border-slate-200/80 text-slate-700 hover:bg-slate-50"
+                className="h-8 px-2.5 text-xs font-medium rounded-lg gap-1.5 border border-slate-200/80 bg-white text-slate-700 hover:bg-slate-50 transition-all duration-150 active:scale-[0.98]"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
                 <span>Plantilla Excel</span>
@@ -724,7 +767,7 @@ export function ProductsManager({
                 variant="outline"
                 disabled={parsingExcel || applyingBatch}
                 onClick={() => fileInputRef.current?.click()}
-                className="h-8 px-2.5 text-xs font-medium rounded-lg gap-1.5 border-slate-200/80 text-slate-700 hover:bg-slate-50"
+                className="h-8 px-2.5 text-xs font-medium rounded-lg gap-1.5 border border-slate-200/80 bg-white text-slate-700 hover:bg-slate-50 transition-all duration-150 active:scale-[0.98]"
               >
                 {parsingExcel ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -745,10 +788,13 @@ export function ProductsManager({
           </div>
         </CardHeader>
 
-        <CardContent className="space-y-2.5">
-          {/* Barra rápida horizontal con Enter */}
-          <form onSubmit={handleQuickAdd} className="space-y-2">
-            <div className="flex flex-col md:flex-row md:items-center gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 p-2">
+        <CardContent className="space-y-3">
+          {/* Contenedor matizado para separar visualmente la carga rápida de la tabla */}
+          <form
+            onSubmit={handleQuickAdd}
+            className="bg-slate-50/70 p-3 rounded-lg border border-slate-200/70 space-y-2"
+          >
+            <div className="flex flex-col md:flex-row md:items-center gap-2">
               <div className="flex-1 min-w-0">
                 <Input
                   ref={nameInputRef}
@@ -757,7 +803,7 @@ export function ProductsManager({
                   onKeyDown={handleQuickKeyDown}
                   placeholder="Nombre del producto * (Enter para guardar)"
                   aria-label="Nombre del producto"
-                  className="h-9 bg-white text-sm border-slate-200/80"
+                  className="h-9 bg-white text-xs border-slate-200/80"
                 />
               </div>
 
@@ -769,7 +815,7 @@ export function ProductsManager({
                   list="botwts-product-categories"
                   placeholder="Categoría"
                   aria-label="Categoría del producto"
-                  className="h-9 bg-white text-sm border-slate-200/80"
+                  className="h-9 bg-white text-xs border-slate-200/80"
                 />
                 <datalist id="botwts-product-categories">
                   {existingCategories.map((c) => (
@@ -792,7 +838,7 @@ export function ProductsManager({
                     onKeyDown={handleQuickKeyDown}
                     placeholder="Precio *"
                     aria-label="Precio en USD"
-                    className="h-9 bg-white pl-6 text-sm tabular-nums border-slate-200/80"
+                    className="h-9 bg-white pl-6 text-xs tabular-nums border-slate-200/80"
                   />
                 </div>
 
@@ -806,7 +852,7 @@ export function ProductsManager({
                     onKeyDown={handleQuickKeyDown}
                     placeholder="Ilimitado"
                     aria-label="Cantidad en stock"
-                    className="h-9 bg-white text-sm tabular-nums border-slate-200/80"
+                    className="h-9 bg-white text-xs tabular-nums border-slate-200/80"
                   />
                 </div>
               </div>
@@ -814,7 +860,7 @@ export function ProductsManager({
               <Button
                 type="submit"
                 disabled={adding}
-                className="h-9 min-w-[96px] px-3.5 text-xs font-medium rounded-lg bg-[#2563EB] hover:bg-[#1A5FAD] text-white transition-all duration-150 active:scale-[0.98] shrink-0"
+                className="h-9 min-w-[92px] px-3.5 text-xs font-medium rounded-lg gap-1.5 bg-[#2563EB] hover:bg-[#1A5FAD] text-white transition-all duration-150 active:scale-[0.98] shrink-0"
               >
                 {adding ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -827,8 +873,7 @@ export function ProductsManager({
               </Button>
             </div>
 
-            {/* Toggle discreto de campos opcionales */}
-            <div className="flex flex-col gap-2 px-0.5">
+            <div className="flex flex-col gap-2">
               <button
                 type="button"
                 onClick={() => setShowExtra((v) => !v)}
@@ -840,7 +885,7 @@ export function ProductsManager({
               </button>
 
               {showExtra && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 rounded-xl border border-slate-200/70 bg-white p-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-0.5">
                   <div className="relative">
                     <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[11px] text-slate-400">
                       Oferta $
@@ -853,7 +898,7 @@ export function ProductsManager({
                       onChange={(e) => setOfferPriceUsd(e.target.value)}
                       onKeyDown={handleQuickKeyDown}
                       placeholder="0.00"
-                      className="h-8 pl-14 text-xs tabular-nums border-slate-200/80"
+                      className="h-8 pl-14 text-xs tabular-nums bg-white border-slate-200/80"
                     />
                   </div>
                   <div className="relative">
@@ -868,29 +913,29 @@ export function ProductsManager({
                       onChange={(e) => setWholesalePriceUsd(e.target.value)}
                       onKeyDown={handleQuickKeyDown}
                       placeholder="0.00"
-                      className="h-8 pl-14 text-xs tabular-nums border-slate-200/80"
+                      className="h-8 pl-14 text-xs tabular-nums bg-white border-slate-200/80"
                     />
                   </div>
                   <Input
                     value={externalSku}
                     onChange={(e) => setExternalSku(e.target.value)}
                     onKeyDown={handleQuickKeyDown}
-                    placeholder="SKU / Código externo"
-                    className="h-8 text-xs border-slate-200/80"
+                    placeholder="SKU corto (ej. ACC-001)"
+                    className="h-8 text-xs bg-white border-slate-200/80"
                   />
                   <Input
                     value={productUrl}
                     onChange={(e) => setProductUrl(e.target.value)}
                     onKeyDown={handleQuickKeyDown}
                     placeholder="URL directa del producto"
-                    className="h-8 text-xs border-slate-200/80"
+                    className="h-8 text-xs bg-white border-slate-200/80"
                   />
                   <Input
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
                     onKeyDown={handleQuickKeyDown}
                     placeholder="Descripción breve para la IA (tallas, garantía, detalles...)"
-                    className="h-8 text-xs border-slate-200/80 sm:col-span-2 lg:col-span-4"
+                    className="h-8 text-xs bg-white border-slate-200/80 sm:col-span-2 lg:col-span-4"
                   />
                 </div>
               )}
@@ -899,12 +944,12 @@ export function ProductsManager({
         </CardContent>
       </Card>
 
-      {/* Lista / tabla compacta con buscador (>8) y edición inline */}
-      <Card className="border-slate-200/80 shadow-xs overflow-hidden">
+      {/* 3. Tabla de Productos con Columnas Claras y Sin UUIDs Largos */}
+      <div className="border border-slate-200/80 rounded-xl overflow-hidden bg-white shadow-xs">
         {products.length > 8 && (
-          <div className="p-3 border-b border-slate-100 bg-slate-50/60 flex items-center justify-between gap-2">
+          <div className="px-4 py-2.5 border-b border-slate-200/80 bg-slate-50/60 flex items-center justify-between gap-2">
             <div className="relative flex-1 max-w-sm">
-              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
               <Input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
@@ -919,13 +964,13 @@ export function ProductsManager({
         )}
 
         {products.length === 0 ? (
-          <div className="p-8 text-center space-y-2">
-            <p className="text-sm font-medium text-slate-700">
+          <div className="p-8 text-center space-y-1.5">
+            <p className="text-sm font-semibold text-slate-700">
               Aún no tienes productos cargados
             </p>
             <p className="text-xs text-slate-500 max-w-md mx-auto">
-              Escribe tu primer producto arriba y presiona <strong>Enter</strong>, o importa tu archivo de{" "}
-              <strong>Mi Catálogo</strong> con <strong>Importar Excel</strong>.
+              Añade tu primer producto arriba con <strong>Enter</strong>, vincula tu tienda de{" "}
+              <strong>Mi Catálogo</strong> o importa un archivo Excel.
             </p>
           </div>
         ) : filteredProducts.length === 0 ? (
@@ -933,231 +978,261 @@ export function ProductsManager({
             No se encontraron productos para «{search}».
           </div>
         ) : (
-          <div className="divide-y divide-slate-100">
-            <div className="hidden md:grid md:grid-cols-[1fr_132px_104px_86px_44px] items-center gap-2 px-4 py-2 bg-slate-50/70 text-[11px] font-medium text-slate-500">
-              <span>Producto (clic para editar)</span>
-              <span>Precio USD</span>
-              <span>Stock</span>
-              <span>Estado</span>
-              <span className="text-right"></span>
-            </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-slate-50/90 border-b border-slate-200/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  <th className="px-4 py-2.5">Producto</th>
+                  <th className="px-3 py-2.5 w-32 hidden sm:table-cell">Categoría</th>
+                  <th className="px-3 py-2.5 w-40 text-right">Precio USD</th>
+                  <th className="px-3 py-2.5 w-28 text-center">Stock</th>
+                  <th className="px-3 py-2.5 w-24 text-center">Estado</th>
+                  <th className="px-3 py-2.5 w-14 text-right">Acciones</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200/70">
+                {filteredProducts.map((p) => {
+                  const isEditingName = editingCell?.id === p.id && editingCell.field === "name";
+                  const isEditingPrice = editingCell?.id === p.id && editingCell.field === "priceUsd";
+                  const isEditingStock = editingCell?.id === p.id && editingCell.field === "stockQty";
+                  const hasValidOffer =
+                    p.offerPriceUsd !== null && p.offerPriceUsd < p.priceUsd;
+                  const effectiveUsd = hasValidOffer ? p.offerPriceUsd! : p.priceUsd;
+                  const showShortSku = isDisplayableShortSku(p.externalSku);
 
-            {filteredProducts.map((p) => {
-              const isEditingName = editingCell?.id === p.id && editingCell.field === "name";
-              const isEditingPrice = editingCell?.id === p.id && editingCell.field === "priceUsd";
-              const isEditingStock = editingCell?.id === p.id && editingCell.field === "stockQty";
-              const isOutOfStock = p.stockQty === 0;
-              const effectiveUsd =
-                p.offerPriceUsd !== null && p.offerPriceUsd < p.priceUsd
-                  ? p.offerPriceUsd
-                  : p.priceUsd;
+                  return (
+                    <tr
+                      key={p.id}
+                      className={cn(
+                        "hover:bg-slate-50/70 transition-colors align-middle",
+                        !p.isActive && "opacity-60",
+                        justAddedId === p.id && "bg-emerald-50/60"
+                      )}
+                    >
+                      {/* Columna Producto */}
+                      <td className="px-4 py-3 min-w-[200px]">
+                        {isEditingName ? (
+                          <Input
+                            autoFocus
+                            value={editValue}
+                            onChange={(e) => setEditValue(e.target.value)}
+                            onBlur={() => void commitInlineEdit(p)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                void commitInlineEdit(p);
+                              } else if (e.key === "Escape") {
+                                setEditingCell(null);
+                              }
+                            }}
+                            className="h-8 text-xs font-medium bg-white"
+                          />
+                        ) : (
+                          <div className="space-y-1">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <button
+                                type="button"
+                                onClick={() => startInlineEdit(p, "name")}
+                                className="text-left text-sm font-semibold text-slate-900 leading-snug hover:text-[#2563EB] transition-colors cursor-text"
+                                title="Clic para editar nombre"
+                              >
+                                {p.name}
+                              </button>
+                              {savingCellId === p.id && (
+                                <Loader2 className="w-3 h-3 animate-spin text-[#2563EB] shrink-0" />
+                              )}
+                              {showShortSku && (
+                                <span className="text-[10px] font-mono text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">
+                                  {p.externalSku}
+                                </span>
+                              )}
+                            </div>
 
-              return (
-                <div
-                  key={p.id}
-                  className={cn(
-                    "px-4 py-2.5 flex flex-col md:grid md:grid-cols-[1fr_132px_104px_86px_44px] md:items-center gap-2 transition-colors duration-200 hover:bg-slate-50/50",
-                    !p.isActive && "opacity-60",
-                    justAddedId === p.id && "bg-emerald-50/70 ring-1 ring-inset ring-emerald-300"
-                  )}
-                >
-                  {/* Nombre + categoría + SKU + enlace */}
-                  <div className="min-w-0">
-                    {isEditingName ? (
-                      <Input
-                        autoFocus
-                        value={editValue}
-                        onChange={(e) => setEditValue(e.target.value)}
-                        onBlur={() => void commitInlineEdit(p)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            e.preventDefault();
-                            void commitInlineEdit(p);
-                          } else if (e.key === "Escape") {
-                            setEditingCell(null);
-                          }
-                        }}
-                        className="h-8 text-sm font-medium bg-white"
-                      />
-                    ) : (
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <button
-                            type="button"
-                            onClick={() => startInlineEdit(p, "name")}
-                            className="text-left text-sm font-semibold text-slate-900 hover:text-[#2563EB] transition-colors truncate cursor-text"
-                            title="Clic para editar nombre"
-                          >
-                            {p.name}
-                          </button>
-                          {savingCellId === p.id && (
-                            <Loader2 className="w-3 h-3 animate-spin text-[#2563EB] shrink-0" />
-                          )}
-                          {p.category && (
-                            <Badge variant="outline" className="text-[10px] py-0 font-normal">
-                              {p.category}
-                            </Badge>
-                          )}
-                          {p.externalSku && (
-                            <span className="text-[10px] text-slate-400 font-mono">
-                              #{p.externalSku}
-                            </span>
-                          )}
-                          {p.productUrl && (
-                            <a
-                              href={p.productUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="text-slate-400 hover:text-[#2563EB]"
-                              title="Abrir enlace del producto"
-                            >
-                              <ExternalLink className="w-3 h-3" />
-                            </a>
-                          )}
-                        </div>
-                        {p.description && (
-                          <p className="text-[11px] text-slate-500 truncate mt-0.5">
-                            {p.description}
-                          </p>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              {p.category && (
+                                <span className="sm:hidden inline-flex items-center px-2 py-0.5 text-[10px] font-medium rounded-md bg-slate-100 text-slate-700">
+                                  {p.category}
+                                </span>
+                              )}
+                              {p.productUrl && (
+                                <a
+                                  href={p.productUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 hover:text-blue-700 hover:underline"
+                                >
+                                  <span>Ver en catálogo</span>
+                                  <ExternalLink className="w-3 h-3 shrink-0" />
+                                </a>
+                              )}
+                            </div>
+
+                            {p.description && (
+                              <p className="text-xs text-slate-500 line-clamp-1">
+                                {p.description}
+                              </p>
+                            )}
+                          </div>
                         )}
-                      </div>
-                    )}
-                  </div>
+                      </td>
 
-                  {/* Controles numéricos y estado */}
-                  <div className="flex flex-wrap items-center gap-2 md:contents">
-                    {/* Precio USD + Oferta + Mayor + Bs */}
-                    <div className="flex flex-col items-start">
-                      {isEditingPrice ? (
-                        <Input
-                          autoFocus
-                          type="number"
-                          min={0}
-                          step="0.01"
-                          value={editValue}
-                          onChange={(e) => setEditValue(e.target.value)}
-                          onBlur={() => void commitInlineEdit(p)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") {
-                              e.preventDefault();
-                              void commitInlineEdit(p);
-                            } else if (e.key === "Escape") {
-                              setEditingCell(null);
-                            }
-                          }}
-                          className="h-7 w-24 text-xs tabular-nums bg-white"
-                        />
-                      ) : (
-                        <div className="flex items-center gap-1 flex-wrap">
+                      {/* Columna Categoría */}
+                      <td className="px-3 py-3 w-32 hidden sm:table-cell">
+                        {p.category ? (
+                          <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-medium rounded-md bg-slate-100 text-slate-700 truncate max-w-[116px]">
+                            {p.category}
+                          </span>
+                        ) : (
+                          <span className="text-xs text-slate-400">—</span>
+                        )}
+                      </td>
+
+                      {/* Columna Precio USD */}
+                      <td className="px-3 py-3 w-40 text-right tabular-nums">
+                        {isEditingPrice ? (
+                          <div className="flex justify-end">
+                            <Input
+                              autoFocus
+                              type="number"
+                              min={0}
+                              step="0.01"
+                              value={editValue}
+                              onChange={(e) => setEditValue(e.target.value)}
+                              onBlur={() => void commitInlineEdit(p)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  void commitInlineEdit(p);
+                                } else if (e.key === "Escape") {
+                                  setEditingCell(null);
+                                }
+                              }}
+                              className="h-7 w-24 text-xs text-right tabular-nums bg-white"
+                            />
+                          </div>
+                        ) : (
+                          <div className="flex flex-col items-end">
+                            <button
+                              type="button"
+                              onClick={() => startInlineEdit(p, "priceUsd")}
+                              className="inline-flex items-baseline gap-1.5 hover:opacity-80 transition-opacity cursor-text"
+                              title="Clic para editar precio base"
+                            >
+                              {hasValidOffer ? (
+                                <>
+                                  <span className="text-sm font-bold text-emerald-700">
+                                    {formatCurrency(p.offerPriceUsd!)}
+                                  </span>
+                                  <span className="text-xs text-slate-400 line-through">
+                                    {formatCurrency(p.priceUsd)}
+                                  </span>
+                                </>
+                              ) : (
+                                <span className="text-sm font-semibold text-slate-900">
+                                  {formatCurrency(p.priceUsd)}
+                                </span>
+                              )}
+                            </button>
+
+                            {p.wholesalePriceUsd !== null && (
+                              <span className="text-[11px] text-slate-500 mt-0.5">
+                                Mayor: {formatCurrency(p.wholesalePriceUsd)}
+                              </span>
+                            )}
+
+                            {exchangeRate && (
+                              <span className="text-[10px] text-slate-400 mt-0.5">
+                                ≈ Bs.{" "}
+                                {new Intl.NumberFormat("es-VE", {
+                                  minimumFractionDigits: 2,
+                                  maximumFractionDigits: 2,
+                                }).format(effectiveUsd * exchangeRate.rate)}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </td>
+
+                      {/* Columna Stock */}
+                      <td className="px-3 py-3 w-28 text-center tabular-nums">
+                        {isEditingStock ? (
+                          <div className="flex justify-center">
+                            <Input
+                              autoFocus
+                              type="number"
+                              min={0}
+                              step={1}
+                              value={editValue}
+                              onChange={(e) => setEditValue(e.target.value)}
+                              onBlur={() => void commitInlineEdit(p)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  void commitInlineEdit(p);
+                                } else if (e.key === "Escape") {
+                                  setEditingCell(null);
+                                }
+                              }}
+                              placeholder="Ilimitado"
+                              className="h-7 w-20 text-xs text-center tabular-nums bg-white"
+                            />
+                          </div>
+                        ) : (
                           <button
                             type="button"
-                            onClick={() => startInlineEdit(p, "priceUsd")}
-                            className="inline-flex items-center rounded-md border border-emerald-200/80 bg-emerald-50/70 px-2 py-0.5 text-xs font-semibold text-emerald-800 tabular-nums hover:border-emerald-400 transition-colors cursor-text"
-                            title="Clic para editar precio base"
+                            onClick={() => startInlineEdit(p, "stockQty")}
+                            title="Clic para editar stock (vacío = ilimitado)"
+                            className={cn(
+                              "inline-flex items-center justify-center rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors cursor-text whitespace-nowrap",
+                              p.stockQty === null
+                                ? "bg-slate-100 text-slate-600 border-slate-200/70 hover:border-slate-300"
+                                : p.stockQty === 0
+                                  ? "bg-rose-50 text-rose-700 border-rose-200/70 hover:border-rose-300"
+                                  : "bg-emerald-50 text-emerald-700 border-emerald-200/60 hover:border-emerald-300"
+                            )}
                           >
-                            {formatCurrency(p.priceUsd)}
+                            {p.stockQty === null
+                              ? "Ilimitado"
+                              : p.stockQty === 0
+                                ? "Agotado"
+                                : p.stockQty === 1
+                                  ? "1 ud."
+                                  : `${p.stockQty} uds.`}
                           </button>
-                          {p.offerPriceUsd !== null && (
-                            <Badge
-                              variant="warning"
-                              className="text-[10px] py-0 px-1.5 gap-0.5 tabular-nums"
-                              title="Precio de oferta"
-                            >
-                              <Tag className="w-2.5 h-2.5" />
-                              {formatCurrency(p.offerPriceUsd)}
-                            </Badge>
-                          )}
-                        </div>
-                      )}
-                      {p.wholesalePriceUsd !== null && (
-                        <span className="text-[10px] text-slate-500 tabular-nums mt-0.5">
-                          Mayor: {formatCurrency(p.wholesalePriceUsd)}
-                        </span>
-                      )}
-                      {exchangeRate && (
-                        <span className="text-[10px] text-slate-500 tabular-nums mt-0.5">
-                          ≈ Bs.{" "}
-                          {new Intl.NumberFormat("es-VE", {
-                            minimumFractionDigits: 2,
-                            maximumFractionDigits: 2,
-                          }).format(effectiveUsd * exchangeRate.rate)}
-                        </span>
-                      )}
-                    </div>
+                        )}
+                      </td>
 
-                    {/* Stock inline */}
-                    <div>
-                      {isEditingStock ? (
-                        <Input
-                          autoFocus
-                          type="number"
-                          min={0}
-                          step={1}
-                          value={editValue}
-                          onChange={(e) => setEditValue(e.target.value)}
-                          onBlur={() => void commitInlineEdit(p)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") {
-                              e.preventDefault();
-                              void commitInlineEdit(p);
-                            } else if (e.key === "Escape") {
-                              setEditingCell(null);
-                            }
-                          }}
-                          placeholder="Ilimitado"
-                          className="h-7 w-20 text-xs tabular-nums bg-white"
-                        />
-                      ) : (
+                      {/* Columna Estado */}
+                      <td className="px-3 py-3 w-24 text-center">
+                        <div className="inline-flex items-center justify-center gap-1.5">
+                          <Switch
+                            checked={p.isActive}
+                            onCheckedChange={() => void handleToggleActive(p)}
+                            aria-label={`Activar o desactivar ${p.name}`}
+                          />
+                        </div>
+                      </td>
+
+                      {/* Columna Acciones */}
+                      <td className="px-3 py-3 w-14 text-right">
                         <button
                           type="button"
-                          onClick={() => startInlineEdit(p, "stockQty")}
-                          className={cn(
-                            "inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-medium tabular-nums transition-colors cursor-text",
-                            isOutOfStock
-                              ? "border-rose-200 bg-rose-50 text-rose-700"
-                              : "border-slate-200/80 bg-white text-slate-700 hover:border-[#2563EB]/50"
-                          )}
-                          title="Clic para editar stock (vacío = ilimitado)"
+                          onClick={() => void handleDelete(p.id)}
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                          title="Eliminar producto"
+                          aria-label={`Eliminar ${p.name}`}
                         >
-                          {p.stockQty === null
-                            ? "Ilimitado"
-                            : p.stockQty === 0
-                              ? "Agotado"
-                              : `${p.stockQty} uds`}
+                          <Trash2 className="w-3.5 h-3.5" />
                         </button>
-                      )}
-                    </div>
-
-                    {/* Interruptor Activo */}
-                    <div className="flex items-center gap-1.5 ml-auto md:ml-0">
-                      <Switch
-                        checked={p.isActive}
-                        onCheckedChange={() => void handleToggleActive(p)}
-                        aria-label={`Activar o desactivar ${p.name}`}
-                      />
-                      <span className="text-[11px] text-slate-500 md:hidden">
-                        {p.isActive ? "Activo" : "Oculto"}
-                      </span>
-                    </div>
-
-                    {/* Eliminar */}
-                    <div className="flex justify-end">
-                      <button
-                        type="button"
-                        onClick={() => void handleDelete(p.id)}
-                        className="p-1.5 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50/70 transition-colors cursor-pointer"
-                        title="Eliminar producto"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         )}
-      </Card>
+      </div>
 
       {/* Modal de Vista Previa para Importación Excel/CSV */}
       <Dialog
@@ -1172,7 +1247,7 @@ export function ProductsManager({
         <DialogContent className="max-w-3xl">
           <DialogHeader>
             <DialogTitle className="text-base tracking-tight font-semibold flex items-center gap-2">
-              <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
+              <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
               Vista previa de importación de productos
             </DialogTitle>
             <DialogDescription className="text-xs">
@@ -1243,7 +1318,7 @@ export function ProductsManager({
                     >
                       <td className="px-2.5 py-2 tabular-nums text-slate-400">#{row.rowNumber}</td>
                       <td className="px-2.5 py-2 font-mono text-[11px] text-slate-500">
-                        {row.externalSku || "—"}
+                        {isDisplayableShortSku(row.externalSku) ? row.externalSku : "—"}
                       </td>
                       <td className="px-2.5 py-2 font-medium">
                         {row.name || <span className="italic text-rose-600">(vacío)</span>}
@@ -1251,7 +1326,7 @@ export function ProductsManager({
                       <td className="px-2.5 py-2 tabular-nums">
                         {row.error ? "—" : formatCurrency(row.priceUsd)}
                         {!row.error && row.offerPriceUsd !== null && (
-                          <span className="ml-1 text-[10px] text-amber-700">
+                          <span className="ml-1 text-[10px] text-emerald-700">
                             (Of: {formatCurrency(row.offerPriceUsd)})
                           </span>
                         )}
