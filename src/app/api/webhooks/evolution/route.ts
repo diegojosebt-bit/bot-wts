@@ -19,7 +19,7 @@ export const maxDuration = 60;
 const MAX_MESSAGE_AGE_SECONDS = 60;
 const ABSURD_PAST_SECONDS = 24 * 60 * 60; // 24 horas respecto al último evento de Evolution
 const DEBOUNCE_WINDOW_MS = 3500; // Agrupa ráfagas de mensajes consecutivos en 3.5 s
-const BOT_ECHO_GRACE_MS = 4000; // Ventana de 4 s tras lastBotReplyAt para reconocer eco del bot
+const BOT_ECHO_GRACE_MS = 15000; // Ventana de 15 s tras lastBotReplyAt para reconocer eco del bot (composing + chunks)
 const CONTACT_MAX_MSGS_PER_MINUTE = 8;
 
 // Último timestamp recibido por Evolution para cada instancia (evita falsos stale_message por reloj local desfasado)
@@ -319,7 +319,33 @@ export async function POST(request: Request) {
         return NextResponse.json({ received: true, ignored: "from_me_no_conversation" });
       }
 
-      // Salvaguarda #2: si lastBotReplyAt ocurrió en los últimos 4 segundos, es eco del propio bot
+      // Salvaguarda #2A: verificar contra TODOS los waMessageIds recientes del bot en la conversación
+      if (rawKeyId || wamid) {
+        const recentBotMessages = await prisma.message.findMany({
+          where: {
+            workspaceId: workspace.id,
+            conversationId: conversation.id,
+            senderType: "AI",
+            waMessageId: { not: null },
+          },
+          orderBy: { createdAt: "desc" },
+          take: 5,
+          select: { waMessageId: true },
+        });
+        const knownBotIds = new Set<string>();
+        for (const bm of recentBotMessages) {
+          if (!bm.waMessageId) continue;
+          for (const part of bm.waMessageId.split(",")) {
+            const clean = part.trim();
+            if (clean) knownBotIds.add(clean);
+          }
+        }
+        if ((rawKeyId && knownBotIds.has(rawKeyId)) || (wamid && knownBotIds.has(wamid))) {
+          return NextResponse.json({ received: true, ignored: "bot_echo_wamid_match" });
+        }
+      }
+
+      // Salvaguarda #2B: si lastBotReplyAt ocurrió en los últimos 15 segundos, es eco del propio bot
       const now = new Date();
       if (
         conversation.lastBotReplyAt &&
@@ -530,6 +556,10 @@ export async function POST(request: Request) {
           contactId,
           phone: replyTarget || phone,
           mediaType,
+          readReceipt: {
+            messageId: rawKeyId || null,
+            remoteJid: remoteJid || null,
+          },
         });
       } catch (bgErr) {
         console.error("Evolution debounced AI error:", bgErr);

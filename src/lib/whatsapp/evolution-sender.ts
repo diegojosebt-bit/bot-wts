@@ -14,6 +14,8 @@ const BLOCKED_SHORT_URL_REGEX =
 export interface EvolutionSendResult {
   sent: boolean;
   waMessageId?: string;
+  waMessageIds?: string[];
+  sentAt?: Date;
   chunksSent?: number;
   blockedReason?:
     | "NOT_CONFIGURED"
@@ -141,6 +143,29 @@ export async function hasInboundWithin24h(
   return Boolean(recentInbound);
 }
 
+/**
+ * Verifica si el contacto tiene al menos una cita CONFIRMED o PENDING en el negocio
+ * para autorizar explícitamente el envío de recordatorios automáticos fuera de la ventana de 24h.
+ */
+export async function hasActiveAppointmentForContact(
+  workspaceId: string,
+  phone: string
+): Promise<boolean> {
+  const normalized = normalizePhone(phone);
+  if (!normalized) return false;
+
+  const activeAppt = await prisma.appointment.findFirst({
+    where: {
+      workspaceId,
+      status: { in: ["CONFIRMED", "PENDING"] },
+      contact: { phone: normalized },
+    },
+    select: { id: true },
+  });
+
+  return Boolean(activeAppt);
+}
+
 async function markEvolutionMessageAsRead(params: {
   serverUrl: string;
   apiKey: string;
@@ -217,6 +242,7 @@ export async function sendEvolutionSafeText(params: {
   text: string;
   skipTypingDelay?: boolean;
   bypassReactiveWindowForSelfTest?: boolean;
+  allowAppointmentReminder?: boolean;
   readReceipt?: {
     messageId?: string | null;
     remoteJid?: string | null;
@@ -270,16 +296,21 @@ export async function sendEvolutionSafeText(params: {
     };
   }
 
-  // 1. Solo atención reactiva (Ventana de 24 horas)
+  // 1. Solo atención reactiva (Ventana de 24 horas), con excepción explícita para recordatorios de citas activas
   if (!params.bypassReactiveWindowForSelfTest) {
     const canReply = await hasInboundWithin24h(workspace.id, targetNumber);
     if (!canReply) {
-      return {
-        sent: false,
-        blockedReason: "REACTIVE_WINDOW_24H",
-        error:
-          "Bloqueado por seguridad anti-baneo: solo se permiten respuestas a clientes que escribieron en las últimas 24 horas.",
-      };
+      const reminderAllowed = params.allowAppointmentReminder
+        ? await hasActiveAppointmentForContact(workspace.id, targetNumber)
+        : false;
+      if (!reminderAllowed) {
+        return {
+          sent: false,
+          blockedReason: "REACTIVE_WINDOW_24H",
+          error:
+            "Bloqueado por seguridad anti-baneo: solo se permiten respuestas a clientes que escribieron en las últimas 24 horas.",
+        };
+      }
     }
   }
 
@@ -316,6 +347,7 @@ export async function sendEvolutionSafeText(params: {
 
   // 4. Fragmentación natural (máx. 2 bloques si > 450 caracteres)
   const chunks = splitIntoNaturalChunks(safeText, NATURAL_SPLIT_THRESHOLD);
+  const waMessageIds: string[] = [];
   let lastWaMessageId: string | undefined;
 
   // 4b. Marcar último mensaje entrante como leído (doble check azul natural antes de "escribiendo...")
@@ -416,6 +448,7 @@ export async function sendEvolutionSafeText(params: {
 
       if (data.key?.id) {
         lastWaMessageId = data.key.id;
+        waMessageIds.push(data.key.id);
       }
 
       if (i < chunks.length - 1) {
@@ -424,6 +457,8 @@ export async function sendEvolutionSafeText(params: {
     } catch (err) {
       return {
         sent: false,
+        waMessageId: lastWaMessageId,
+        waMessageIds,
         blockedReason: "UPSTREAM_ERROR",
         error:
           err instanceof Error
@@ -433,12 +468,13 @@ export async function sendEvolutionSafeText(params: {
     }
   }
 
-  // Actualizar métricas de rate-limit en Supabase
+  // Actualizar métricas de rate-limit en Supabase y registrar timestamp real de fin de envío
+  const sentAt = new Date();
   await prisma.workspace
     .update({
       where: { id: workspace.id },
       data: {
-        lastMessageSentAt: new Date(),
+        lastMessageSentAt: sentAt,
         dailyOutboundCount: shouldResetDaily ? chunks.length : { increment: chunks.length },
         dailyOutboundResetAt: shouldResetDaily ? now : workspace.dailyOutboundResetAt,
       },
@@ -448,6 +484,8 @@ export async function sendEvolutionSafeText(params: {
   return {
     sent: true,
     waMessageId: lastWaMessageId,
+    waMessageIds,
+    sentAt,
     chunksSent: chunks.length,
   };
 }

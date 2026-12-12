@@ -46,6 +46,7 @@ export async function DELETE(
       await tx.vehicle.deleteMany({ where: { workspaceId: id } });
       await tx.contact.deleteMany({ where: { workspaceId: id } });
       await tx.service.deleteMany({ where: { workspaceId: id } });
+      await tx.product.deleteMany({ where: { workspaceId: id } });
       await tx.workshopSchedule.deleteMany({ where: { workspaceId: id } });
       await tx.workshopHoliday.deleteMany({ where: { workspaceId: id } });
       await tx.aiErrorLog.deleteMany({ where: { workspaceId: id } });

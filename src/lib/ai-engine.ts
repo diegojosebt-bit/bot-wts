@@ -24,6 +24,7 @@ import { formatDateTimeES, getZonedDateKey, safeJsonParse } from "./utils";
 const MAX_TOOL_CALLS_PER_TURN = 5;
 export const MAX_CONTEXT_MESSAGES = 10;
 export const MAX_MESSAGE_CHARS_FOR_AI = 800;
+export const INLINE_PRODUCTS_THRESHOLD = 25;
 const OPENROUTER_CHAT_URL = "https://openrouter.ai/api/v1/chat/completions";
 
 /**
@@ -88,7 +89,10 @@ async function logAiError(
   }
 }
 
-export function getAiToolsForIndustry(industry: string): ChatCompletionTool[] {
+export function getAiToolsForIndustry(
+  industry: string,
+  options?: { enableProductSearch?: boolean }
+): ChatCompletionTool[] {
   const hasVehicles = industrySupportsVehicles(industry);
 
   const baseTools: ChatCompletionTool[] = [
@@ -203,6 +207,32 @@ export function getAiToolsForIndustry(industry: string): ChatCompletionTool[] {
         },
       },
     },
+    ...(options?.enableProductSearch
+      ? [
+          {
+            type: "function" as const,
+            function: {
+              name: "buscar_producto",
+              description:
+                "Busca productos activos en el inventario del negocio por palabra clave, modelo, SKU o categoría para consultar precios, oferta, mayor, stock y enlace directo.",
+              parameters: {
+                type: "object",
+                properties: {
+                  query: {
+                    type: "string",
+                    description: "Palabra clave, nombre, modelo o SKU del producto buscado",
+                  },
+                  categoria: {
+                    type: "string",
+                    description: "Categoría opcional para acotar la búsqueda",
+                  },
+                },
+                required: ["query"],
+              },
+            },
+          },
+        ]
+      : []),
   ];
 
   return baseTools;
@@ -242,8 +272,13 @@ export function buildNext14DaysReference(
 export async function buildSystemPrompt(
   workspaceId: string,
   contactId?: string
-): Promise<{ prompt: string; industry: string; configuredModel: string | null }> {
-  const [workspace, aiConfig, business, services, schedules, holidays, contact] =
+): Promise<{
+  prompt: string;
+  industry: string;
+  configuredModel: string | null;
+  enableProductSearch: boolean;
+}> {
+  const [workspace, aiConfig, business, services, schedules, holidays, activeProductCount, contact] =
     await Promise.all([
       prisma.workspace.findUnique({ where: { id: workspaceId } }),
       prisma.aiConfig.findUnique({ where: { workspaceId } }),
@@ -259,6 +294,9 @@ export async function buildSystemPrompt(
       prisma.workshopHoliday.findMany({
         where: { workspaceId },
         orderBy: { date: "asc" },
+      }),
+      prisma.product.count({
+        where: { workspaceId, isActive: true },
       }),
       contactId
         ? prisma.contact.findFirst({
@@ -282,6 +320,51 @@ export async function buildSystemPrompt(
   const currency = business?.currency || DEFAULT_CURRENCY;
   const currencySymbol = getCurrencySymbol(currency);
   const effectiveRate = await getEffectiveExchangeRate(business);
+
+  const enableProductSearch = activeProductCount > INLINE_PRODUCTS_THRESHOLD;
+  let productsSection = "";
+
+  if (activeProductCount > 0 && !enableProductSearch) {
+    const inlineProducts = await prisma.product.findMany({
+      where: { workspaceId, isActive: true },
+      orderBy: { createdAt: "desc" },
+      take: INLINE_PRODUCTS_THRESHOLD,
+    });
+    const productLines = inlineProducts.map((p) => {
+      const cat = p.category ? `[${p.category}] ` : "";
+      const effectiveUsd =
+        p.offerPriceUsd !== null && p.offerPriceUsd < p.priceUsd ? p.offerPriceUsd : p.priceUsd;
+      const priceParts = [`$${p.priceUsd}`];
+      if (p.offerPriceUsd !== null) priceParts.push(`Oferta: $${p.offerPriceUsd}`);
+      if (p.wholesalePriceUsd !== null) priceParts.push(`Mayor: $${p.wholesalePriceUsd}`);
+      if (effectiveRate) {
+        priceParts.push(`≈ ${formatBsAmount(effectiveUsd, effectiveRate.rate)}`);
+      }
+      const stockLabel =
+        p.stockQty === null
+          ? "Disponible"
+          : p.stockQty === 0
+            ? "AGOTADO"
+            : `Stock: ${p.stockQty} uds`;
+      const urlPart = p.productUrl ? ` | Link: ${p.productUrl}` : "";
+      const descPart = p.description ? ` — ${p.description.slice(0, 120)}` : "";
+      return `- ${cat}${p.name} | ${priceParts.join(" · ")} | ${stockLabel}${urlPart}${descPart}`;
+    });
+    productsSection = `\n\nPRODUCTOS EN CATÁLOGO (${inlineProducts.length} activos):\n${productLines.join("\n")}`;
+  } else if (enableProductSearch) {
+    const categoryRows = await prisma.product.findMany({
+      where: { workspaceId, isActive: true, category: { not: null } },
+      distinct: ["category"],
+      select: { category: true },
+      take: 40,
+    });
+    const categories = categoryRows
+      .map((r) => r.category?.trim())
+      .filter((c): c is string => Boolean(c));
+    productsSection = `\n\nPRODUCTOS EN CATÁLOGO (${activeProductCount} productos activos):\nCategorías disponibles: ${
+      categories.length > 0 ? categories.join(", ") : "Catálogo general"
+    }.\nUsa siempre la herramienta \`buscar_producto\` para consultar precios exactos, stock y enlaces directos cuando el cliente pregunte por un producto.`;
+  }
 
   const now = new Date();
   const { todayLabel, calendarLines } = buildNext14DaysReference(timezone, now);
@@ -376,6 +459,10 @@ REGLAS OBLIGATORIAS (NUNCA ROMPER):
     effectiveRate
       ? `\n8. TASA DE CAMBIO ACTIVA: 1 USD = ${formatRateNumber(effectiveRate.rate)} Bs. (${effectiveRate.source}). Los precios base están en dólares ($), pero este negocio trabaja con tasa de cambio activa (1 USD = ${formatRateNumber(effectiveRate.rate)} Bs.). Si el cliente pregunta precios en bolívares, en soberanos o pide el monto para Pago Móvil/transferencia, dale el monto exacto en Bs. usando los precios calculados de los servicios. Si pregunta en general, dale el precio en dólares y su equivalente en Bs.`
       : ""
+  }${
+    activeProductCount > 0
+      ? `\n9. REGLAS DE PRODUCTOS E INVENTARIO: Al responder sobre productos, indica siempre el precio vigente (destacando el precio de oferta si existe y mencionando el precio al mayor únicamente si el cliente pregunta por compras al mayor o por cantidad). Confirma la disponibilidad real: si \`stockQty === 0\` (AGOTADO), indícalo con claridad y ofrece alternativas disponibles de la misma categoría. Si el producto tiene \`productUrl\`, comparte el enlace directo de compra.`
+      : ""
   }
 
 INSTRUCCIONES DEL ADMINISTRADOR:
@@ -388,7 +475,7 @@ CALENDARIO DE REFERENCIA (PRÓXIMOS 14 DÍAS):
 ${calendarLines}
 
 SERVICIOS:
-${servicesBlock || "Sin servicios cargados todavía."}
+${servicesBlock || "Sin servicios cargados todavía."}${productsSection}
 
 HORARIO (Capacidad: ${business?.maxConcurrentAppointments ?? 2} citas simultáneas):
 ${scheduleBlock}
@@ -408,7 +495,12 @@ ${faqsBlock}
 DATOS DEL CLIENTE ACTUAL:
 ${contactLines}`;
 
-  return { prompt, industry, configuredModel: aiConfig?.model ?? null };
+  return {
+    prompt,
+    industry,
+    configuredModel: aiConfig?.model ?? null,
+    enableProductSearch,
+  };
 }
 
 async function executeTool(
@@ -714,6 +806,82 @@ async function executeTool(
     return { derivado: true, motivo };
   }
 
+  if (name === "buscar_producto") {
+    const query = String(args.query || "").trim();
+    const categoria = args.categoria ? String(args.categoria).trim() : "";
+
+    const [products, business] = await Promise.all([
+      prisma.product.findMany({
+        where: {
+          workspaceId,
+          isActive: true,
+          ...(categoria
+            ? { category: { contains: categoria, mode: "insensitive" } }
+            : {}),
+          ...(query
+            ? {
+                OR: [
+                  { name: { contains: query, mode: "insensitive" } },
+                  { category: { contains: query, mode: "insensitive" } },
+                  { description: { contains: query, mode: "insensitive" } },
+                  { externalSku: { contains: query, mode: "insensitive" } },
+                ],
+              }
+            : {}),
+        },
+        orderBy: [{ updatedAt: "desc" }],
+        take: 6,
+      }),
+      prisma.businessSettings.findUnique({ where: { workspaceId } }),
+    ]);
+
+    const effectiveRate = await getEffectiveExchangeRate(business);
+
+    return {
+      total_encontrados: products.length,
+      ...(effectiveRate
+        ? {
+            tasa_cambio_activa: {
+              usd_a_bs: effectiveRate.rate,
+              fuente: effectiveRate.source,
+            },
+          }
+        : {}),
+      productos: products.map((p) => {
+        const priceBs = effectiveRate
+          ? Math.round(p.priceUsd * effectiveRate.rate * 100) / 100
+          : null;
+        const offerPriceBs =
+          effectiveRate && p.offerPriceUsd !== null
+            ? Math.round(p.offerPriceUsd * effectiveRate.rate * 100) / 100
+            : null;
+        return {
+          sku: p.externalSku,
+          nombre: p.name,
+          categoria: p.category,
+          descripcion: p.description,
+          priceUsd: p.priceUsd,
+          offerPriceUsd: p.offerPriceUsd,
+          wholesalePriceUsd: p.wholesalePriceUsd,
+          ...(effectiveRate
+            ? {
+                priceBs,
+                precio_bs_formateado: formatBsAmount(p.priceUsd, effectiveRate.rate),
+                offerPriceBs,
+                precio_oferta_bs_formateado:
+                  p.offerPriceUsd !== null
+                    ? formatBsAmount(p.offerPriceUsd, effectiveRate.rate)
+                    : null,
+              }
+            : {}),
+          inStock: p.stockQty === null || p.stockQty > 0,
+          stockQty: p.stockQty,
+          productUrl: p.productUrl,
+        };
+      }),
+    };
+  }
+
   return { error: `Herramienta desconocida: ${name}` };
 }
 
@@ -755,11 +923,13 @@ export async function runAiTurn(params: {
     return { reply: "", toolsUsed: [], error: msg, quotaExceeded: true };
   }
 
-  const { prompt: systemPrompt, industry, configuredModel } = await buildSystemPrompt(
-    params.workspaceId,
-    params.contactId
-  );
-  const tools = getAiToolsForIndustry(industry);
+  const {
+    prompt: systemPrompt,
+    industry,
+    configuredModel,
+    enableProductSearch,
+  } = await buildSystemPrompt(params.workspaceId, params.contactId);
+  const tools = getAiToolsForIndustry(industry, { enableProductSearch });
   const modelsList = buildOpenRouterModelsList(configuredModel);
 
   const thread: ChatCompletionMessageParam[] = [
@@ -901,6 +1071,10 @@ export async function processInboundWebhookForAi(params: {
   contactId: string;
   phone: string;
   mediaType: string | null;
+  readReceipt?: {
+    messageId?: string | null;
+    remoteJid?: string | null;
+  };
 }) {
   const [aiConfig, conversation] = await Promise.all([
     prisma.aiConfig.findUnique({ where: { workspaceId: params.workspaceId } }),
@@ -922,17 +1096,24 @@ export async function processInboundWebhookForAi(params: {
   if (params.mediaType) {
     const mediaReply =
       "Hola, ahora mismo no puedo procesar audios ni archivos multimedia. ¿Podrías escribírmelo en texto para ayudarte? De todas formas, aviso a un compañero para que lo revise.";
-    // Salvaguarda #2: marcar lastBotReplyAt ANTES de enviar para reconocer eco fromMe:true
+    // Salvaguarda #2: marcar lastBotReplyAt ANTES y al completar el envío para reconocer eco fromMe:true
     await prisma.conversation.update({
       where: { id: conversation.id },
       data: { lastBotReplyAt: new Date() },
     });
-    const sent = await sendWorkspaceWhatsAppText(params.workspaceId, params.phone, mediaReply);
+    const sent = await sendWorkspaceWhatsAppText(params.workspaceId, params.phone, mediaReply, {
+      readReceipt: params.readReceipt,
+    });
+    const completedAt = sent.sentAt ?? new Date();
+    const storedWaMessageId =
+      sent.waMessageIds && sent.waMessageIds.length > 0
+        ? sent.waMessageIds.join(",")
+        : (sent.waMessageId ?? null);
     await prisma.message.create({
       data: {
         workspaceId: params.workspaceId,
         conversationId: conversation.id,
-        waMessageId: sent.waMessageId ?? null,
+        waMessageId: storedWaMessageId,
         direction: "OUTBOUND",
         senderType: "AI",
         content: mediaReply,
@@ -944,8 +1125,9 @@ export async function processInboundWebhookForAi(params: {
       data: {
         needsAttention: true,
         attentionReason: `El cliente envió un archivo (${params.mediaType})`,
-        firstResponseAt: conversation.firstResponseAt ?? new Date(),
-        lastMessageAt: new Date(),
+        lastBotReplyAt: completedAt,
+        firstResponseAt: conversation.firstResponseAt ?? completedAt,
+        lastMessageAt: completedAt,
         lastMessagePreview: mediaReply.slice(0, 140),
       },
     });
@@ -980,13 +1162,20 @@ export async function processInboundWebhookForAi(params: {
     data: { lastBotReplyAt: new Date() },
   });
 
-  const sent = await sendWorkspaceWhatsAppText(params.workspaceId, params.phone, result.reply);
-  const now = new Date();
+  const sent = await sendWorkspaceWhatsAppText(params.workspaceId, params.phone, result.reply, {
+    readReceipt: params.readReceipt,
+  });
+  const completedAt = sent.sentAt ?? new Date();
+  const storedWaMessageId =
+    sent.waMessageIds && sent.waMessageIds.length > 0
+      ? sent.waMessageIds.join(",")
+      : (sent.waMessageId ?? null);
+
   await prisma.message.create({
     data: {
       workspaceId: params.workspaceId,
       conversationId: conversation.id,
-      waMessageId: sent.waMessageId ?? null,
+      waMessageId: storedWaMessageId,
       direction: "OUTBOUND",
       senderType: "AI",
       content: result.reply,
@@ -994,11 +1183,13 @@ export async function processInboundWebhookForAi(params: {
     },
   });
 
+  // Actualizar lastBotReplyAt al completar el envío real (cubre retardos de composing y múltiples bloques)
   await prisma.conversation.update({
     where: { id: conversation.id },
     data: {
-      firstResponseAt: conversation.firstResponseAt ?? now,
-      lastMessageAt: now,
+      lastBotReplyAt: completedAt,
+      firstResponseAt: conversation.firstResponseAt ?? completedAt,
+      lastMessageAt: completedAt,
       lastMessagePreview: result.reply.slice(0, 140),
     },
   });

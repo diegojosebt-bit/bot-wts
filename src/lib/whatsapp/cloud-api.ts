@@ -158,9 +158,16 @@ export async function sendWorkspaceWhatsAppText(
   text: string,
   options?: {
     bypassReactiveWindowForSelfTest?: boolean;
+    allowAppointmentReminder?: boolean;
     readReceipt?: { messageId?: string | null; remoteJid?: string | null };
   }
-): Promise<{ sent: boolean; waMessageId?: string; error?: string }> {
+): Promise<{
+  sent: boolean;
+  waMessageId?: string;
+  waMessageIds?: string[];
+  sentAt?: Date;
+  error?: string;
+}> {
   const workspace = await prisma.workspace.findUnique({
     where: { id: workspaceId },
     select: {
@@ -188,11 +195,14 @@ export async function sendWorkspaceWhatsAppText(
       to,
       text,
       bypassReactiveWindowForSelfTest: options?.bypassReactiveWindowForSelfTest,
+      allowAppointmentReminder: options?.allowAppointmentReminder,
       readReceipt: options?.readReceipt,
     });
     return {
       sent: evoResult.sent,
       waMessageId: evoResult.waMessageId,
+      waMessageIds: evoResult.waMessageIds,
+      sentAt: evoResult.sentAt,
       error: evoResult.error,
     };
   }
@@ -206,10 +216,15 @@ export async function sendWorkspaceWhatsAppText(
     return { sent: false, error: "WhatsApp no está conectado en este espacio" };
   }
 
-  return sendCloudApiText({
+  const metaRes = await sendCloudApiText({
     phoneNumberId: workspace.metaPhoneNumberId,
     accessToken: workspace.metaAccessToken,
     to,
     text,
   });
+  return {
+    ...metaRes,
+    waMessageIds: metaRes.waMessageId ? [metaRes.waMessageId] : [],
+    sentAt: metaRes.sent ? new Date() : undefined,
+  };
 }

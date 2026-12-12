@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
 import { AssistantSettingsView } from "@/components/ai/assistant-settings-view";
@@ -9,5 +10,9 @@ export default async function AsistentePage() {
   if (!user || !user.workspaceId || (user.role !== "ADMIN" && user.role !== "SUPER_ADMIN")) {
     redirect("/");
   }
-  return <AssistantSettingsView />;
+  return (
+    <Suspense fallback={null}>
+      <AssistantSettingsView />
+    </Suspense>
+  );
 }

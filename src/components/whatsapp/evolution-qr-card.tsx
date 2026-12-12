@@ -459,7 +459,7 @@ export function EvolutionQrCard({ onConnected }: { onConnected?: () => void }) {
               ) : (
                 <>
                   <BotWtsLogo size={16} variant="mono" />
-                  Generar Código QR
+                  Generar QR
                 </>
               )}
             </Button>

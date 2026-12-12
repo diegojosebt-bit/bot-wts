@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requireWorkspaceAdmin } from "@/lib/auth";
+import { authErrorResponse, requireWorkspaceAdmin } from "@/lib/auth";
 
 const updateServiceSchema = z.object({
-  name: z.string().min(2).optional(),
-  description: z.string().optional(),
-  durationMinutes: z.coerce.number().int().min(15).max(480).optional(),
+  name: z.string().trim().min(2).max(120).optional(),
+  description: z.string().trim().max(500).optional(),
+  durationMinutes: z.coerce.number().int().min(5).max(480).optional(),
   priceFrom: z.coerce.number().min(0).nullable().optional(),
   requiresAssessment: z.boolean().optional(),
   active: z.boolean().optional(),
@@ -39,7 +39,16 @@ export async function PATCH(
       },
     });
     return NextResponse.json({ service });
-  } catch {
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message === "FORBIDDEN" ||
+        error.message === "UNAUTHORIZED" ||
+        error.message === "NO_WORKSPACE" ||
+        error.message === "PLAN_EXPIRED")
+    ) {
+      return authErrorResponse(error);
+    }
     return NextResponse.json({ error: "Error al actualizar servicio" }, { status: 500 });
   }
 }

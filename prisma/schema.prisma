@@ -44,6 +44,10 @@ model Workspace {
   dailyOutboundCount    Int       @default(0) @map("daily_outbound_count")
   dailyOutboundResetAt  DateTime? @map("daily_outbound_reset_at")
 
+  // Puente de sincronización con Mi Catálogo (server-to-server)
+  catalogSyncSlug       String?   @unique @map("catalog_sync_slug")
+  catalogLastSyncedAt   DateTime? @map("catalog_last_synced_at")
+
   createdAt            DateTime  @default(now())
   updatedAt            DateTime  @updatedAt
 
@@ -54,6 +58,7 @@ model Workspace {
   schedules        WorkshopSchedule[]
   holidays         WorkshopHoliday[]
   services         Service[]
+  products         Product[]
   contacts         Contact[]
   vehicles         Vehicle[]
   leads            Lead[]
@@ -380,4 +385,26 @@ model AiUsageLog {
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
   @@index([workspaceId, createdAt])
+}
+
+model Product {
+  id                String   @id @default(cuid())
+  workspaceId       String
+  externalSku       String?
+  name              String
+  category          String?
+  description       String?
+  priceUsd          Float
+  offerPriceUsd     Float?
+  wholesalePriceUsd Float?
+  stockQty          Int?
+  isActive          Boolean  @default(true)
+  productUrl        String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, isActive])
+  @@index([workspaceId, externalSku])
 }

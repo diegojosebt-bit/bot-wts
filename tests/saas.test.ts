@@ -42,6 +42,10 @@ import {
   splitIntoNaturalChunks,
 } from "@/lib/whatsapp/evolution-sender";
 import {
+  normalizeCatalogSyncSlug,
+  verifyCatalogSyncSecret,
+} from "@/app/api/webhooks/catalog-sync/route";
+import {
   buildEvolutionInstanceName,
   buildQrImageSrc,
   extractEvolutionMessageContent,
@@ -792,5 +796,51 @@ describe("14. Evolution QR Normalization, encodeURIComponent & JID Extraction", 
     expect(extractPhoneFromJid("584121234567:42@s.whatsapp.net")).toBe("584121234567");
     expect(extractPhoneFromJid("584241765136@s.whatsapp.net")).toBe("584241765136");
     expect(extractPhoneFromJid("")).toBeNull();
+  });
+});
+
+describe("15. Products / Inventory Module & Hybrid AI Catalog", () => {
+  it("enables buscar_producto tool only when enableProductSearch is true (>25 products)", () => {
+    const withoutSearch = getAiToolsForIndustry("GENERAL", { enableProductSearch: false });
+    const withSearch = getAiToolsForIndustry("GENERAL", { enableProductSearch: true });
+
+    const hasTool = (list: typeof withSearch, name: string) =>
+      list.some((t) => t.type === "function" && t.function.name === name);
+
+    expect(hasTool(withoutSearch, "buscar_producto")).toBe(false);
+    expect(hasTool(withSearch, "buscar_producto")).toBe(true);
+  });
+
+  it("enforces workspaceId isolation and PLAN_EXPIRED across all products API routes and Prisma indexes", () => {
+    const schemaSrc = fs.readFileSync(path.join(process.cwd(), "prisma/schema.prisma"), "utf8");
+    expect(schemaSrc).toContain("model Product {");
+    expect(schemaSrc).toContain("@@index([workspaceId, isActive])");
+    expect(schemaSrc).toContain("@@index([workspaceId, externalSku])");
+
+    const routes = [
+      "src/app/api/products/route.ts",
+      "src/app/api/products/[id]/route.ts",
+      "src/app/api/products/batch/route.ts",
+      "src/app/api/products/sync-config/route.ts",
+    ];
+    for (const rel of routes) {
+      const src = fs.readFileSync(path.join(process.cwd(), rel), "utf8");
+      expect(src).toContain("workspaceId");
+      expect(src).toContain("PLAN_EXPIRED");
+      expect(src).toContain("authErrorResponse");
+    }
+  });
+
+  it("verifies Mi Catálogo webhook x-sync-secret with timingSafeEqual and normalizes storeSlug", () => {
+    const prev = process.env.CATALOG_SYNC_SECRET;
+    process.env.CATALOG_SYNC_SECRET = "mi-catalogo-secret-2026";
+    expect(verifyCatalogSyncSecret("mi-catalogo-secret-2026")).toBe(true);
+    expect(verifyCatalogSyncSecret("wrong-secret")).toBe(false);
+    expect(verifyCatalogSyncSecret(null)).toBe(false);
+    process.env.CATALOG_SYNC_SECRET = "";
+    expect(verifyCatalogSyncSecret("mi-catalogo-secret-2026")).toBe(false);
+    process.env.CATALOG_SYNC_SECRET = prev;
+
+    expect(normalizeCatalogSyncSlug("  Mariche Móvil 2026! ")).toBe("mariche-movil-2026");
   });
 });

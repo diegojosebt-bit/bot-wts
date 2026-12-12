@@ -1,16 +1,17 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import {
   Bot,
   QrCode,
   Sparkles,
-  FileText,
   Wrench,
+  Package,
   Clock,
   BookOpen,
-  MessageSquareCode,
+  MessageSquare,
   AlertTriangle,
   Save,
   Plus,
@@ -18,6 +19,8 @@ import {
   Send,
   Loader2,
   RotateCcw,
+  ChevronDown,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,11 +29,15 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { WhatsAppConnectionCard } from "@/components/whatsapp/whatsapp-connection-card";
+import { ServicesManager, type ServiceItem } from "@/components/ai/services-manager";
+import { ProductsManager, type ProductItem } from "@/components/ai/products-manager";
 import { BotWtsLogo } from "@/components/brand/bot-wts-icon";
 import { DAYS_OF_WEEK } from "@/lib/constants";
-import { cn, formatCurrency, formatDateTimeES, safeJsonParse } from "@/lib/utils";
+import { cn, formatDateTimeES, safeJsonParse } from "@/lib/utils";
+
+type MainTab = "whatsapp" | "comportamiento" | "catalogo" | "conocimiento" | "horarios";
+type CatalogSubTab = "servicios" | "productos";
 
 interface AiConfigData {
   enabled: boolean;
@@ -42,16 +49,6 @@ interface AiConfigData {
   faqsJson: string;
   outOfHoursMessage: string;
   humanHandoverMinutes: number;
-}
-
-interface ServiceItem {
-  id: string;
-  name: string;
-  description: string;
-  durationMinutes: number;
-  priceFrom: number | null;
-  requiresAssessment: boolean;
-  active: boolean;
 }
 
 interface ScheduleRow {
@@ -89,20 +86,21 @@ interface SimMessage {
 }
 
 export function AssistantSettingsView() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+
   const [loading, setLoading] = useState(true);
   const [config, setConfig] = useState<AiConfigData | null>(null);
   const [errorLogs, setErrorLogs] = useState<ErrorLogItem[]>([]);
+  const [errorsExpanded, setErrorsExpanded] = useState(false);
+  const [waConnected, setWaConnected] = useState(false);
 
-  // Services
+  // Services & Products
   const [services, setServices] = useState<ServiceItem[]>([]);
+  const [products, setProducts] = useState<ProductItem[]>([]);
+  const [catalogSyncSlug, setCatalogSyncSlug] = useState<string | null>(null);
+  const [catalogLastSyncedAt, setCatalogLastSyncedAt] = useState<string | null>(null);
   const [exchangeRate, setExchangeRate] = useState<{ rate: number; source: string } | null>(null);
-  const [svcName, setSvcName] = useState("");
-  const [svcDesc, setSvcDesc] = useState("");
-  const [svcDuration, setSvcDuration] = useState("60");
-  const [svcPrice, setSvcPrice] = useState("");
-  const [svcAssessment, setSvcAssessment] = useState(false);
-  const [addingService, setAddingService] = useState(false);
-  const [justAddedServiceId, setJustAddedServiceId] = useState<string | null>(null);
 
   // Schedule & holidays
   const [schedules, setSchedules] = useState<ScheduleRow[]>([]);
@@ -119,21 +117,73 @@ export function AssistantSettingsView() {
   const [faqQ, setFaqQ] = useState("");
   const [faqA, setFaqA] = useState("");
 
-  // Simulator
+  // Simulator drawer
+  const [simOpen, setSimOpen] = useState(false);
   const [simMessages, setSimMessages] = useState<SimMessage[]>([]);
   const [simInput, setSimInput] = useState("");
   const [simLoading, setSimLoading] = useState(false);
 
   const [saving, setSaving] = useState(false);
-  const [activeTab, setActiveTab] = useState("whatsapp");
+  const [activeTab, setActiveTab] = useState<MainTab>("whatsapp");
+  const [catalogSubTab, setCatalogSubTab] = useState<CatalogSubTab>("servicios");
+
+  // Sincronizar query params (?tab=...) y redirigir aliases antiguos (?tab=servicios|productos)
+  useEffect(() => {
+    const raw = (searchParams.get("tab") || "").toLowerCase();
+    if (!raw) return;
+
+    if (raw === "servicios" || raw === "productos") {
+      setActiveTab("catalogo");
+      setCatalogSubTab(raw);
+      router.replace("/asistente?tab=catalogo", { scroll: false });
+      return;
+    }
+    if (raw === "personalidad" || raw === "instrucciones") {
+      setActiveTab("comportamiento");
+      router.replace("/asistente?tab=comportamiento", { scroll: false });
+      return;
+    }
+    if (raw === "horario") {
+      setActiveTab("horarios");
+      router.replace("/asistente?tab=horarios", { scroll: false });
+      return;
+    }
+    if (raw === "probar") {
+      setSimOpen(true);
+      router.replace("/asistente?tab=whatsapp", { scroll: false });
+      return;
+    }
+    if (raw === "errores") {
+      setActiveTab("whatsapp");
+      setErrorsExpanded(true);
+      router.replace("/asistente?tab=whatsapp", { scroll: false });
+      return;
+    }
+    if (
+      raw === "whatsapp" ||
+      raw === "comportamiento" ||
+      raw === "catalogo" ||
+      raw === "conocimiento" ||
+      raw === "horarios"
+    ) {
+      setActiveTab(raw);
+    }
+  }, [searchParams, router]);
+
+  function handleSelectTab(tab: MainTab) {
+    setActiveTab(tab);
+    router.replace(`/asistente?tab=${tab}`, { scroll: false });
+  }
 
   const loadAll = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     try {
-      const [cfgRes, svcRes, schRes] = await Promise.all([
+      const [cfgRes, svcRes, prodRes, schRes, waRes] = await Promise.all([
         fetch("/api/ai/config"),
         fetch("/api/services"),
+        fetch("/api/products"),
         fetch("/api/schedule"),
+        fetch("/api/whatsapp/status"),
       ]);
       if (cfgRes.ok) {
         const d = await cfgRes.json();
@@ -146,6 +196,12 @@ export function AssistantSettingsView() {
         setServices(d.services || []);
         setExchangeRate(d.exchangeRate || null);
       }
+      if (prodRes.ok) {
+        const d = await prodRes.json();
+        setProducts(d.products || []);
+        setCatalogSyncSlug(d.catalogSyncSlug ?? null);
+        setCatalogLastSyncedAt(d.catalogLastSyncedAt ?? null);
+      }
       if (schRes.ok) {
         const d = await schRes.json();
         setSchedules(d.schedules || []);
@@ -154,6 +210,10 @@ export function AssistantSettingsView() {
         setMaxCapacityAllowed(d.maxCapacityAllowed ?? 2);
         setPlanLabel(d.planLabel || "Prueba 7 días");
         setOutOfHours(d.outOfHoursMessage || "");
+      }
+      if (waRes.ok) {
+        const d = await waRes.json();
+        setWaConnected(Boolean(d.connected));
       }
     } finally {
       if (!silent) setLoading(false);
@@ -181,79 +241,6 @@ export function AssistantSettingsView() {
       toast.success(msg);
     } finally {
       setSaving(false);
-    }
-  }
-
-  async function handleAddService(e: React.FormEvent) {
-    e.preventDefault();
-    if (addingService) return;
-    setAddingService(true);
-    try {
-      const res = await fetch("/api/services", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: svcName,
-          description: svcDesc,
-          durationMinutes: Math.max(5, Math.min(480, Number(svcDuration) || 60)),
-          priceFrom: svcAssessment || !svcPrice ? null : Number(svcPrice),
-          requiresAssessment: svcAssessment,
-        }),
-      });
-      if (res.ok) {
-        const d = await res.json().catch(() => ({}));
-        if (d.service) {
-          const created = d.service as ServiceItem;
-          setServices((prev) => [...prev, created]);
-          setJustAddedServiceId(created.id);
-          setTimeout(() => {
-            setJustAddedServiceId((curr) => (curr === created.id ? null : curr));
-          }, 2200);
-        } else {
-          void loadAll(true);
-        }
-        toast.success("Servicio añadido");
-        setSvcName("");
-        setSvcDesc("");
-        setSvcDuration("60");
-        setSvcPrice("");
-        setSvcAssessment(false);
-      } else {
-        const d = await res.json();
-        toast.error(d.error || "No se pudo añadir");
-      }
-    } finally {
-      setAddingService(false);
-    }
-  }
-
-  async function handleDeleteService(id: string) {
-    const prev = services;
-    setServices((curr) => curr.filter((s) => s.id !== id));
-    const res = await fetch(`/api/services/${id}`, { method: "DELETE" });
-    if (res.ok) {
-      toast.success("Servicio eliminado");
-    } else {
-      setServices(prev);
-      toast.error("No se pudo eliminar el servicio");
-    }
-  }
-
-  async function handleToggleAssessment(svc: ServiceItem) {
-    const nextVal = !svc.requiresAssessment;
-    setServices((curr) =>
-      curr.map((s) => (s.id === svc.id ? { ...s, requiresAssessment: nextVal } : s))
-    );
-    const res = await fetch(`/api/services/${svc.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ requiresAssessment: nextVal }),
-    });
-    if (!res.ok) {
-      setServices((curr) =>
-        curr.map((s) => (s.id === svc.id ? { ...s, requiresAssessment: svc.requiresAssessment } : s))
-      );
-      toast.error("No se pudo actualizar el servicio");
     }
   }
 
@@ -375,123 +362,252 @@ export function AssistantSettingsView() {
     );
   }
 
+  const activeProductsCount = products.filter((p) => p.isActive).length;
+
+  const NAV_TABS: Array<{ id: MainTab; label: string }> = [
+    { id: "whatsapp", label: "WhatsApp" },
+    { id: "comportamiento", label: "Comportamiento" },
+    { id: "catalogo", label: "Catálogo" },
+    { id: "conocimiento", label: "Conocimiento" },
+    { id: "horarios", label: "Horarios" },
+  ];
+
   return (
-    <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-6">
-      {/* Header + Master AI Switch */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-slate-900">Asistente de IA</h1>
-          <p className="text-xs text-slate-500">
-            Configura WhatsApp, personalidad, instrucciones, servicios, horarios y prueba tu asistente
+    <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-5">
+      {/* Cabecera superior compacta */}
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-xl font-semibold tracking-tight text-slate-900">Asistente de IA</h1>
+          <p className="text-xs text-slate-500 truncate">
+            Conecta WhatsApp, define cómo responde tu asistente y gestiona tu catálogo y horarios.
           </p>
         </div>
-        <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2.5 shadow-2xs">
-          <BotWtsLogo size={24} />
-          <div className="text-xs flex-1">
-            <div className="font-semibold text-slate-900">Interruptor general de IA</div>
-            <div className="text-slate-500">
-              {config.enabled ? "Respondiendo por WhatsApp" : "Desactivado globalmente"}
-            </div>
+
+        <div className="flex items-center gap-2.5 flex-wrap shrink-0">
+          <button
+            type="button"
+            onClick={() => setSimOpen(true)}
+            className="inline-flex items-center justify-center h-9 px-3 text-xs font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:text-slate-900 gap-1.5 transition-all duration-150 active:scale-[0.98] cursor-pointer shadow-2xs"
+          >
+            <MessageSquare className="w-3.5 h-3.5 text-[#2563EB]" />
+            <span>Probar chat</span>
+          </button>
+
+          <div className="inline-flex items-center gap-2.5 h-9 rounded-lg border border-slate-200/80 bg-white px-3 shadow-2xs">
+            <BotWtsLogo size={18} />
+            <span className="text-xs font-medium text-slate-700 whitespace-nowrap">
+              {config.enabled ? "IA activa" : "IA pausada"}
+            </span>
+            <Switch
+              checked={config.enabled}
+              aria-label="Interruptor general de IA"
+              onCheckedChange={(checked) =>
+                saveConfig(
+                  { enabled: checked },
+                  checked ? "Asistente de IA encendido" : "Asistente de IA apagado"
+                )
+              }
+            />
           </div>
-          <Switch
-            checked={config.enabled}
-            onCheckedChange={(checked) =>
-              saveConfig(
-                { enabled: checked },
-                checked ? "Asistente de IA encendido" : "Asistente de IA apagado"
-              )
-            }
-          />
         </div>
       </div>
 
-      <Tabs value={activeTab} onValueChange={setActiveTab}>
-        <TabsList className="grid grid-cols-2 sm:flex sm:flex-wrap w-full gap-1.5 p-1.5">
-          <TabsTrigger value="whatsapp" className="justify-start sm:justify-center min-h-10 sm:min-h-8 px-2.5 sm:px-3">
-            <QrCode className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">WhatsApp</span>
-          </TabsTrigger>
-          <TabsTrigger value="personalidad" className="justify-start sm:justify-center min-h-10 sm:min-h-8 px-2.5 sm:px-3">
-            <Sparkles className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">Personalidad</span>
-          </TabsTrigger>
-          <TabsTrigger value="instrucciones" className="justify-start sm:justify-center min-h-10 sm:min-h-8 px-2.5 sm:px-3">
-            <FileText className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">Instrucciones</span>
-          </TabsTrigger>
-          <TabsTrigger value="servicios" className="justify-start sm:justify-center min-h-10 sm:min-h-8 px-2.5 sm:px-3">
-            <Wrench className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">Servicios ({services.length})</span>
-          </TabsTrigger>
-          <TabsTrigger value="horario" className="justify-start sm:justify-center min-h-10 sm:min-h-8 px-2.5 sm:px-3">
-            <Clock className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">Horario y capacidad</span>
-          </TabsTrigger>
-          <TabsTrigger value="conocimiento" className="justify-start sm:justify-center min-h-10 sm:min-h-8 px-2.5 sm:px-3">
-            <BookOpen className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">Conocimiento</span>
-          </TabsTrigger>
-          <TabsTrigger value="probar" className="justify-start sm:justify-center min-h-10 sm:min-h-8 px-2.5 sm:px-3">
-            <BotWtsLogo size={15} />
-            <span className="truncate">Probar asistente</span>
-          </TabsTrigger>
-          <TabsTrigger value="errores" className="justify-start sm:justify-center min-h-10 sm:min-h-8 px-2.5 sm:px-3">
-            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">Errores</span>
-            {errorLogs.length > 0 && (
-              <span className="ml-auto sm:ml-1 rounded-full bg-rose-100 text-rose-700 px-1.5 text-[10px] font-bold shrink-0">
-                {errorLogs.length}
-              </span>
+      {/* Barra única de 5 pestañas limpias en una sola línea */}
+      <div
+        role="tablist"
+        aria-label="Secciones del asistente"
+        className="flex items-center gap-1 border-b border-slate-200/80 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
+        {NAV_TABS.map((tab) => {
+          const isActive = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              onClick={() => handleSelectTab(tab.id)}
+              className={cn(
+                "whitespace-nowrap h-10 px-3.5 text-xs sm:text-sm inline-flex items-center gap-2 transition-colors cursor-pointer shrink-0 -mb-px border-b-2",
+                isActive
+                  ? "text-blue-600 font-semibold border-blue-600"
+                  : "text-slate-600 font-medium border-transparent hover:text-slate-900"
+              )}
+            >
+              {tab.id === "whatsapp" && (
+                <>
+                  <QrCode className="w-4 h-4 shrink-0" />
+                  <span>{tab.label}</span>
+                  <span
+                    className={cn(
+                      "h-2 w-2 rounded-full shrink-0",
+                      waConnected ? "bg-emerald-500" : "bg-amber-400"
+                    )}
+                    title={waConnected ? "WhatsApp conectado" : "Pendiente por vincular"}
+                  />
+                </>
+              )}
+              {tab.id === "comportamiento" && (
+                <>
+                  <Sparkles className="w-4 h-4 shrink-0" />
+                  <span>{tab.label}</span>
+                </>
+              )}
+              {tab.id === "catalogo" && (
+                <>
+                  <Package className="w-4 h-4 shrink-0" />
+                  <span>{tab.label}</span>
+                  <span className="text-[11px] tabular-nums text-slate-400">
+                    ({services.length + activeProductsCount})
+                  </span>
+                </>
+              )}
+              {tab.id === "conocimiento" && (
+                <>
+                  <BookOpen className="w-4 h-4 shrink-0" />
+                  <span>{tab.label}</span>
+                </>
+              )}
+              {tab.id === "horarios" && (
+                <>
+                  <Clock className="w-4 h-4 shrink-0" />
+                  <span>{tab.label}</span>
+                </>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* TAB 1: WhatsApp + Registro de errores colapsable */}
+      {activeTab === "whatsapp" && (
+        <div className="space-y-4">
+          <WhatsAppConnectionCard onConnected={() => setWaConnected(true)} />
+
+          <Card className="border-slate-200/80 shadow-xs overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setErrorsExpanded((v) => !v)}
+              className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-slate-50/70 transition-colors cursor-pointer"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertTriangle
+                  className={cn(
+                    "w-4 h-4 shrink-0",
+                    errorLogs.length > 0 ? "text-rose-500" : "text-slate-400"
+                  )}
+                />
+                <span className="text-sm font-semibold tracking-tight text-slate-900">
+                  Registro de errores
+                </span>
+                {errorLogs.length > 0 && (
+                  <span className="rounded-full bg-rose-100 text-rose-700 px-2 py-0.5 text-[11px] font-semibold tabular-nums">
+                    {errorLogs.length}
+                  </span>
+                )}
+              </div>
+              <ChevronDown
+                className={cn(
+                  "w-4 h-4 text-slate-400 transition-transform duration-150 shrink-0",
+                  errorsExpanded && "rotate-180"
+                )}
+              />
+            </button>
+
+            {errorsExpanded && (
+              <div className="px-4 pb-4 pt-1 border-t border-slate-100 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs text-slate-500">
+                    Eventos recientes de IA, cuota o ejecución de herramientas.
+                  </p>
+                  {errorLogs.length > 0 && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={handleClearErrors}
+                      className="h-8 px-2.5 text-xs font-medium rounded-lg"
+                    >
+                      Limpiar registro
+                    </Button>
+                  )}
+                </div>
+                {errorLogs.length === 0 ? (
+                  <p className="text-xs text-slate-400 py-4 text-center">
+                    No hay errores registrados.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {errorLogs.map((log) => (
+                      <div
+                        key={log.id}
+                        className="rounded-lg border border-rose-200 bg-rose-50/50 p-3 text-xs space-y-1"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <Badge variant="destructive" className="text-[10px]">
+                            {log.errorType}
+                          </Badge>
+                          <span className="text-slate-500 tabular-nums">
+                            {formatDateTimeES(log.createdAt)}
+                          </span>
+                        </div>
+                        <p className="text-rose-900 font-medium">{log.message}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             )}
-          </TabsTrigger>
-        </TabsList>
+          </Card>
+        </div>
+      )}
 
-        {/* TAB 1: WhatsApp */}
-        <TabsContent value="whatsapp">
-          <WhatsAppConnectionCard />
-        </TabsContent>
-
-        {/* TAB 2: Personalidad */}
-        <TabsContent value="personalidad">
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">Personalidad del asistente</CardTitle>
-              <CardDescription>
-                Define cómo se presenta, el tono de voz y el prompt principal del sistema.
+      {/* TAB 2: Comportamiento (Personalidad + Instrucciones) */}
+      {activeTab === "comportamiento" && (
+        <div className="space-y-4">
+          <Card className="border-slate-200/80 shadow-xs">
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base tracking-tight font-semibold">
+                Personalidad del asistente
+              </CardTitle>
+              <CardDescription className="text-xs">
+                Define cómo se presenta, el tono de voz, el prompt principal y la pausa por intervención humana.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
-                  <Label>Nombre del asistente</Label>
+                  <Label className="text-xs font-medium">Nombre del asistente</Label>
                   <Input
                     value={config.assistantName}
                     onChange={(e) => setConfig({ ...config, assistantName: e.target.value })}
+                    className="h-9 text-sm"
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label>Tono</Label>
+                  <Label className="text-xs font-medium">Tono</Label>
                   <Input
                     value={config.tone}
                     onChange={(e) => setConfig({ ...config, tone: e.target.value })}
+                    className="h-9 text-sm"
                   />
                 </div>
               </div>
               <div className="space-y-1.5">
-                <Label>Prompt principal</Label>
+                <Label className="text-xs font-medium">Prompt principal</Label>
                 <Textarea
-                  rows={6}
+                  rows={5}
                   value={config.systemPrompt}
                   onChange={(e) => setConfig({ ...config, systemPrompt: e.target.value })}
+                  className="text-sm"
                 />
               </div>
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-2">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                   <div>
                     <Label htmlFor="handover-minutes" className="text-xs font-semibold text-slate-900">
                       Pausa automática al intervenir un humano (minutos)
                     </Label>
-                    <p className="text-[11px] text-slate-500">
+                    <p className="text-[11px] text-slate-500 mt-0.5">
                       Cuando tú o un agente respondan manualmente desde WhatsApp o la Bandeja, la IA guardará silencio en ese chat durante este tiempo.
                     </p>
                   </div>
@@ -500,7 +616,7 @@ export function AssistantSettingsView() {
                     type="number"
                     min={0}
                     max={240}
-                    className="w-28 bg-white"
+                    className="h-9 w-24 bg-white text-sm tabular-nums shrink-0"
                     value={config.humanHandoverMinutes ?? 30}
                     onChange={(e) =>
                       setConfig({
@@ -511,37 +627,22 @@ export function AssistantSettingsView() {
                   />
                 </div>
               </div>
-              <Button
-                onClick={() =>
-                  saveConfig({
-                    assistantName: config.assistantName,
-                    tone: config.tone,
-                    systemPrompt: config.systemPrompt,
-                    humanHandoverMinutes: config.humanHandoverMinutes ?? 30,
-                  })
-                }
-                disabled={saving}
-              >
-                <Save className="h-4 w-4" />
-                Guardar personalidad
-              </Button>
             </CardContent>
           </Card>
-        </TabsContent>
 
-        {/* TAB 4: Instrucciones */}
-        <TabsContent value="instrucciones">
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">Instrucciones y reglas de comportamiento</CardTitle>
-              <CardDescription>
-                Qué hacer, qué evitar y cuándo derivar a un mecánico o recepcionista.
+          <Card className="border-slate-200/80 shadow-xs">
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base tracking-tight font-semibold">
+                Instrucciones y reglas
+              </CardTitle>
+              <CardDescription className="text-xs">
+                Qué hacer, qué evitar y cuándo derivar a una persona del equipo.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
-              <div className="rounded-lg border border-indigo-100 bg-indigo-50/60 p-3.5 text-xs text-indigo-900 space-y-1">
-                <div className="font-semibold">Reglas fijas siempre activas:</div>
-                <ul className="list-disc list-inside space-y-0.5 text-indigo-800">
+              <div className="rounded-lg border border-blue-100 bg-blue-50/60 p-3.5 text-xs text-slate-800 space-y-1">
+                <div className="font-semibold text-[#1A5FAD]">Reglas fijas siempre activas:</div>
+                <ul className="list-disc list-inside space-y-0.5 text-slate-700">
                   <li>En el primer mensaje se presenta siempre como asistente virtual del negocio.</li>
                   <li>Nunca inventa precios; si requiere valoración previa, ofrece cita para revisarlo.</li>
                   <li>No da diagnósticos técnicos ni médicos como definitivos.</li>
@@ -549,183 +650,107 @@ export function AssistantSettingsView() {
                 </ul>
               </div>
               <div className="space-y-1.5">
-                <Label>Reglas personalizadas</Label>
+                <Label className="text-xs font-medium">Reglas personalizadas</Label>
                 <Textarea
-                  rows={8}
+                  rows={6}
                   value={config.instructions}
                   onChange={(e) => setConfig({ ...config, instructions: e.target.value })}
+                  className="text-sm"
                 />
               </div>
-              <Button
-                onClick={() => saveConfig({ instructions: config.instructions })}
-                disabled={saving}
-              >
-                <Save className="h-4 w-4" />
-                Guardar instrucciones
-              </Button>
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        {/* TAB 5: Servicios */}
-        <TabsContent value="servicios" className="space-y-4">
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">Añadir servicio</CardTitle>
-              <CardDescription>
-                La IA consulta esta lista para informar precios «desde», duración y reservar citas.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <form onSubmit={handleAddService} className="space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-                  <div className="sm:col-span-2 space-y-1">
-                    <Label>Nombre del servicio *</Label>
-                    <Input
-                      value={svcName}
-                      onChange={(e) => setSvcName(e.target.value)}
-                      placeholder="Ej. Cambio de batería"
-                      required
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <Label>Duración (min)</Label>
-                    <Input
-                      type="number"
-                      min={5}
-                      max={480}
-                      step={1}
-                      placeholder="60"
-                      value={svcDuration}
-                      onChange={(e) => setSvcDuration(e.target.value)}
-                      required
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <Label>Precio «desde» ($)</Label>
-                    <Input
-                      type="number"
-                      min={0}
-                      disabled={svcAssessment}
-                      value={svcPrice}
-                      onChange={(e) => setSvcPrice(e.target.value)}
-                      placeholder="45"
-                    />
-                  </div>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
-                  <div className="sm:col-span-2">
-                    <Input
-                      value={svcDesc}
-                      onChange={(e) => setSvcDesc(e.target.value)}
-                      placeholder="Descripción breve del servicio..."
-                    />
-                  </div>
-                  <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={svcAssessment}
-                      onChange={(e) => setSvcAssessment(e.target.checked)}
-                    />
-                    Requiere valoración previa
-                  </label>
-                </div>
-                <Button type="submit" size="sm" disabled={addingService}>
-                  {addingService ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      Añadiendo servicio...
-                    </>
+              <div className="flex justify-end">
+                <Button
+                  onClick={() =>
+                    saveConfig(
+                      {
+                        assistantName: config.assistantName,
+                        tone: config.tone,
+                        systemPrompt: config.systemPrompt,
+                        humanHandoverMinutes: config.humanHandoverMinutes ?? 30,
+                        instructions: config.instructions,
+                      },
+                      "Comportamiento guardado"
+                    )
+                  }
+                  disabled={saving}
+                  className="h-9 px-4 text-xs font-medium rounded-lg bg-[#2563EB] hover:bg-[#1A5FAD] text-white transition-all duration-150 active:scale-[0.98]"
+                >
+                  {saving ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   ) : (
-                    <>
-                      <Plus className="h-4 w-4" />
-                      Añadir servicio
-                    </>
+                    <Save className="w-3.5 h-3.5" />
                   )}
+                  Guardar cambios
                 </Button>
-              </form>
+              </div>
             </CardContent>
           </Card>
+        </div>
+      )}
 
-          <Card className="divide-y divide-slate-100 overflow-hidden">
-            {services.map((s) => (
-              <div
-                key={s.id}
+      {/* TAB 3: Catálogo (Segmented control: Servicios | Productos) */}
+      {activeTab === "catalogo" && (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="inline-flex items-center h-8 p-0.5 bg-slate-100 rounded-lg border border-slate-200/70">
+              <button
+                type="button"
+                onClick={() => setCatalogSubTab("servicios")}
                 className={cn(
-                  "p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all duration-500",
-                  justAddedServiceId === s.id && "bg-emerald-50/70 ring-1 ring-inset ring-emerald-300"
+                  "inline-flex items-center gap-1.5 h-7 px-3 rounded-md text-xs font-medium transition-all duration-150 cursor-pointer",
+                  catalogSubTab === "servicios"
+                    ? "bg-white text-slate-900 shadow-2xs"
+                    : "text-slate-600 hover:text-slate-900"
                 )}
               >
-                <div className="space-y-0.5">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-sm font-semibold text-slate-900">{s.name}</span>
-                    {justAddedServiceId === s.id && (
-                      <Badge variant="success" className="text-[10px] animate-pulse">
-                        Nuevo
-                      </Badge>
-                    )}
-                    <Badge variant="outline" className="text-[10px]">
-                      {s.durationMinutes} min
-                    </Badge>
-                    {s.requiresAssessment ? (
-                      <Badge variant="warning" className="text-[10px]">
-                        Requiere valoración previa
-                      </Badge>
-                    ) : (
-                      <>
-                        <Badge variant="success" className="text-[10px]">
-                          Desde {formatCurrency(s.priceFrom)}
-                        </Badge>
-                        {exchangeRate && s.priceFrom !== null && (
-                          <Badge variant="secondary" className="text-[10px]">
-                            ≈ Bs.{" "}
-                            {new Intl.NumberFormat("es-VE", {
-                              minimumFractionDigits: 2,
-                              maximumFractionDigits: 2,
-                            }).format(s.priceFrom * exchangeRate.rate)}
-                          </Badge>
-                        )}
-                      </>
-                    )}
-                  </div>
-                  {s.description && (
-                    <p className="text-xs text-slate-500">{s.description}</p>
-                  )}
-                </div>
-                <div className="flex items-center gap-3 shrink-0">
-                  <label className="flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={s.requiresAssessment}
-                      onChange={() => handleToggleAssessment(s)}
-                    />
-                    Valoración previa
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteService(s.id)}
-                    className="p-1.5 text-slate-400 hover:text-rose-600 cursor-pointer"
-                    title="Eliminar servicio"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </div>
-              </div>
-            ))}
-            {addingService && (
-              <div className="p-4 flex items-center justify-between gap-3 bg-blue-50/50 animate-pulse">
-                <div className="flex items-center gap-2.5 text-xs font-medium text-[#1A5FAD]">
-                  <Loader2 className="h-4 w-4 animate-spin shrink-0" />
-                  <span>Guardando «{svcName || "nuevo servicio"}» en el catálogo...</span>
-                </div>
-                <div className="h-5 w-20 rounded-full bg-blue-100" />
-              </div>
-            )}
-          </Card>
-        </TabsContent>
+                <Wrench className="w-3.5 h-3.5 text-[#2563EB]" />
+                <span>Servicios</span>
+                <span className="text-[11px] tabular-nums text-slate-400">({services.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setCatalogSubTab("productos")}
+                className={cn(
+                  "inline-flex items-center gap-1.5 h-7 px-3 rounded-md text-xs font-medium transition-all duration-150 cursor-pointer",
+                  catalogSubTab === "productos"
+                    ? "bg-white text-slate-900 shadow-2xs"
+                    : "text-slate-600 hover:text-slate-900"
+                )}
+              >
+                <Package className="w-3.5 h-3.5 text-[#2563EB]" />
+                <span>Productos</span>
+                <span className="text-[11px] tabular-nums text-slate-400">
+                  ({activeProductsCount})
+                </span>
+              </button>
+            </div>
+          </div>
 
-        {/* TAB 6: Horario y capacidad */}
-        <TabsContent value="horario" className="space-y-4">
+          {catalogSubTab === "servicios" ? (
+            <ServicesManager
+              services={services}
+              onServicesChange={setServices}
+              exchangeRate={exchangeRate}
+            />
+          ) : (
+            <ProductsManager
+              products={products}
+              onProductsChange={setProducts}
+              exchangeRate={exchangeRate}
+              catalogSyncSlug={catalogSyncSlug}
+              catalogLastSyncedAt={catalogLastSyncedAt}
+              onSyncConfigChange={(next) => {
+                setCatalogSyncSlug(next.catalogSyncSlug);
+                setCatalogLastSyncedAt(next.catalogLastSyncedAt);
+              }}
+            />
+          )}
+        </div>
+      )}
+
+      {/* TAB 5: Horarios */}
+      {activeTab === "horarios" && (
+        <div className="space-y-4">
           <Card>
             <CardHeader>
               <CardTitle className="text-base">Horario semanal y puestos / citas simultáneas</CardTitle>
@@ -895,10 +920,12 @@ export function AssistantSettingsView() {
               </div>
             </CardContent>
           </Card>
-        </TabsContent>
+        </div>
+      )}
 
-        {/* TAB 7: Conocimiento */}
-        <TabsContent value="conocimiento" className="space-y-4">
+      {/* TAB 4: Conocimiento */}
+      {activeTab === "conocimiento" && (
+        <div className="space-y-4">
           <Card>
             <CardHeader>
               <CardTitle className="text-base">Información general del negocio</CardTitle>
@@ -967,150 +994,133 @@ export function AssistantSettingsView() {
               </div>
             </CardContent>
           </Card>
-        </TabsContent>
+        </div>
+      )}
 
-        {/* TAB 8: Probar asistente */}
-        <TabsContent value="probar">
-          <Card className="overflow-hidden">
-            <CardHeader className="flex flex-row items-center justify-between border-b border-slate-100">
-              <div>
-                <CardTitle className="text-base">Probar asistente (simulador)</CardTitle>
-                <CardDescription>
-                  Prueba el prompt, los servicios, los horarios y las herramientas reales sin enviar mensajes a WhatsApp.
-                </CardDescription>
-              </div>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setSimMessages([])}
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                Reiniciar chat
-              </Button>
-            </CardHeader>
-            <CardContent className="p-0">
-              <div className="h-96 overflow-y-auto p-4 space-y-3 bg-slate-50">
-                {simMessages.length === 0 ? (
-                  <div className="h-full flex flex-col items-center justify-center text-center text-xs text-slate-400 space-y-2">
-                    <Bot className="h-8 w-8 text-indigo-300" />
-                    <p>Escribe un mensaje como si fueras un cliente de WhatsApp.</p>
-                    <div className="flex flex-wrap justify-center gap-1.5 pt-1">
-                      {[
-                        "Hola, ¿cuánto cuesta el servicio principal y qué disponibilidad tienen mañana?",
-                        "¿Aceptan pago en Bolívares o Pago Móvil?",
-                        "Quiero agendar una cita para este viernes por la mañana",
-                      ].map((prompt) => (
-                        <button
-                          key={prompt}
-                          type="button"
-                          onClick={() => setSimInput(prompt)}
-                          className="rounded-full border border-slate-200 bg-white px-3 py-1 text-[11px] text-slate-600 hover:border-indigo-300 hover:text-indigo-700 cursor-pointer"
-                        >
-                          {prompt}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                ) : (
-                  simMessages.map((m, idx) => (
-                    <div
-                      key={idx}
-                      className={cn(
-                        "flex flex-col gap-1",
-                        m.role === "user" ? "items-end" : "items-start"
-                      )}
-                    >
-                      <div
-                        className={cn(
-                          "max-w-[80%] rounded-2xl px-3.5 py-2.5 text-sm whitespace-pre-wrap",
-                          m.role === "user"
-                            ? "bg-slate-800 text-white rounded-tr-sm"
-                            : "bg-white border border-slate-200 text-slate-900 rounded-tl-sm"
-                        )}
-                      >
-                        {m.content}
-                      </div>
-                      {m.toolsUsed && m.toolsUsed.length > 0 && (
-                        <div className="flex flex-wrap gap-1">
-                          {m.toolsUsed.map((t, tidx) => (
-                            <Badge key={tidx} variant="secondary" className="text-[10px] font-mono">
-                              tool: {t.name}
-                            </Badge>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  ))
-                )}
-                {simLoading && (
-                  <div className="flex items-center gap-2 text-xs text-slate-400">
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    {config.assistantName} está escribiendo...
-                  </div>
-                )}
-              </div>
-              <form
-                onSubmit={handleSendSim}
-                className="p-3 border-t border-slate-200 bg-white flex gap-2"
-              >
-                <Input
-                  value={simInput}
-                  onChange={(e) => setSimInput(e.target.value)}
-                  placeholder="Escribe como cliente..."
-                  disabled={simLoading}
-                />
-                <Button type="submit" disabled={simLoading || !simInput.trim()}>
-                  <Send className="h-4 w-4" />
-                  Enviar
-                </Button>
-              </form>
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        {/* TAB 9: Registro de errores */}
-        <TabsContent value="errores">
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between">
-              <div>
-                <CardTitle className="text-base">Registro de errores de IA</CardTitle>
-                <CardDescription>
-                  Errores recientes de OpenRouter, configuración o ejecución de herramientas.
-                </CardDescription>
-              </div>
-              {errorLogs.length > 0 && (
-                <Button variant="outline" size="sm" onClick={handleClearErrors}>
-                  Limpiar registro
-                </Button>
-              )}
-            </CardHeader>
-            <CardContent>
-              {errorLogs.length === 0 ? (
-                <p className="text-xs text-slate-400 py-8 text-center">
-                  No hay errores registrados.
+      {/* Drawer lateral deslizable para Probar chat (Simulador) */}
+      {simOpen && (
+        <div className="fixed inset-0 z-50 flex justify-end">
+          <div
+            className="fixed inset-0 bg-slate-900/40 backdrop-blur-[1px]"
+            onClick={() => setSimOpen(false)}
+          />
+          <div className="relative z-10 flex h-full w-full max-w-md sm:max-w-lg flex-col bg-white border-l border-slate-200 shadow-2xl">
+            <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-slate-200/80">
+              <div className="min-w-0">
+                <h2 className="text-sm font-semibold tracking-tight text-slate-900 flex items-center gap-2">
+                  <BotWtsLogo size={18} />
+                  Probar asistente (simulador)
+                </h2>
+                <p className="text-[11px] text-slate-500 truncate">
+                  Prueba prompt, servicios, productos y horarios sin enviar mensajes reales.
                 </p>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setSimMessages([])}
+                  className="h-8 px-2.5 text-xs font-medium rounded-lg gap-1.5"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Reiniciar
+                </Button>
+                <button
+                  type="button"
+                  onClick={() => setSimOpen(false)}
+                  aria-label="Cerrar simulador"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-slate-50">
+              {simMessages.length === 0 ? (
+                <div className="h-full flex flex-col items-center justify-center text-center text-xs text-slate-400 space-y-3">
+                  <Bot className="h-8 w-8 text-blue-300" />
+                  <p>Escribe un mensaje como si fueras un cliente de WhatsApp.</p>
+                  <div className="flex flex-wrap justify-center gap-1.5 pt-1 max-w-sm">
+                    {[
+                      "Hola, ¿qué productos o servicios tienen disponibles?",
+                      "¿Aceptan pago en Bolívares o Pago Móvil?",
+                      "Quiero agendar una cita para mañana por la mañana",
+                    ].map((prompt) => (
+                      <button
+                        key={prompt}
+                        type="button"
+                        onClick={() => setSimInput(prompt)}
+                        className="rounded-full border border-slate-200 bg-white px-3 py-1 text-[11px] text-slate-600 hover:border-blue-300 hover:text-blue-700 cursor-pointer"
+                      >
+                        {prompt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               ) : (
-                <div className="space-y-2">
-                  {errorLogs.map((log) => (
+                simMessages.map((m, idx) => (
+                  <div
+                    key={idx}
+                    className={cn(
+                      "flex flex-col gap-1",
+                      m.role === "user" ? "items-end" : "items-start"
+                    )}
+                  >
                     <div
-                      key={log.id}
-                      className="rounded-lg border border-rose-200 bg-rose-50/50 p-3 text-xs space-y-1"
+                      className={cn(
+                        "max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm whitespace-pre-wrap",
+                        m.role === "user"
+                          ? "bg-slate-800 text-white rounded-tr-sm"
+                          : "bg-white border border-slate-200 text-slate-900 rounded-tl-sm"
+                      )}
                     >
-                      <div className="flex items-center justify-between">
-                        <Badge variant="destructive" className="text-[10px]">
-                          {log.errorType}
-                        </Badge>
-                        <span className="text-slate-500">{formatDateTimeES(log.createdAt)}</span>
-                      </div>
-                      <p className="text-rose-900 font-medium">{log.message}</p>
+                      {m.content}
                     </div>
-                  ))}
+                    {m.toolsUsed && m.toolsUsed.length > 0 && (
+                      <div className="flex flex-wrap gap-1">
+                        {m.toolsUsed.map((t, tidx) => (
+                          <Badge key={tidx} variant="secondary" className="text-[10px] font-mono">
+                            tool: {t.name}
+                          </Badge>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+              {simLoading && (
+                <div className="flex items-center gap-2 text-xs text-slate-400">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  {config.assistantName} está escribiendo...
                 </div>
               )}
-            </CardContent>
-          </Card>
-        </TabsContent>
-      </Tabs>
+            </div>
+
+            <form
+              onSubmit={handleSendSim}
+              className="p-3 border-t border-slate-200/80 bg-white flex gap-2"
+            >
+              <Input
+                value={simInput}
+                onChange={(e) => setSimInput(e.target.value)}
+                placeholder="Escribe como cliente..."
+                disabled={simLoading}
+                className="h-9 text-sm"
+              />
+              <Button
+                type="submit"
+                disabled={simLoading || !simInput.trim()}
+                className="h-9 px-3.5 text-xs font-medium rounded-lg bg-[#2563EB] hover:bg-[#1A5FAD] text-white shrink-0"
+              >
+                <Send className="w-3.5 h-3.5" />
+                Enviar
+              </Button>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

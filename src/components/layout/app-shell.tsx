@@ -17,8 +17,10 @@ import {
   LogOut,
   Menu,
   X,
-  Sparkles,
-  CreditCard,
+  PanelLeftClose,
+  PanelLeftOpen,
+  LifeBuoy,
+  ArrowUpRight,
   Crown,
 } from "lucide-react";
 import { cn, getInitials } from "@/lib/utils";
@@ -79,6 +81,7 @@ export function AppShell({
 }: AppShellProps) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [desktopCollapsed, setDesktopCollapsed] = useState(false);
   const [plansOpen, setPlansOpen] = useState(false);
 
   async function handleLogout() {
@@ -92,6 +95,9 @@ export function AppShell({
   };
 
   const hasWorkspace = Boolean(user.workspaceId);
+  const showTrialBanner = Boolean(
+    trialInfo && trialInfo.plan === "FREE" && trialInfo.planExpiresAt
+  );
 
   const sidebarContent = (
     <div className="flex h-full flex-col bg-white border-r border-slate-200">
@@ -117,11 +123,20 @@ export function AppShell({
         </div>
         <button
           type="button"
+          onClick={() => setDesktopCollapsed(true)}
+          className="hidden lg:inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition-colors cursor-pointer shrink-0"
+          aria-label="Ocultar menú lateral"
+          title="Ocultar menú"
+        >
+          <PanelLeftClose className="h-4 w-4" />
+        </button>
+        <button
+          type="button"
           onClick={() => setMobileOpen(false)}
-          className="lg:hidden rounded-md p-1 text-slate-500 hover:bg-slate-100"
+          className="lg:hidden inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
           aria-label="Cerrar menú"
         >
-          <X className="h-5 w-5" />
+          <X className="h-4 w-4" />
         </button>
       </div>
 
@@ -233,17 +248,20 @@ export function AppShell({
                     </Link>
                   );
                 })}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileOpen(false);
-                    setPlansOpen(true);
-                  }}
-                  className="w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-slate-600 transition-all duration-150 hover:bg-slate-100/90 hover:text-slate-900 hover:shadow-xs cursor-pointer"
+                <a
+                  href={
+                    process.env.NEXT_PUBLIC_SUPPORT_WHATSAPP_URL ||
+                    "https://wa.me/584241765136?text=Hola%2C%20necesito%20ayuda%20con%20mi%20cuenta%20de%20BOT%20WTS"
+                  }
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => setMobileOpen(false)}
+                  className="group w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-slate-600 transition-all duration-150 hover:text-emerald-700 hover:bg-emerald-50/70 hover:shadow-xs"
                 >
-                  <CreditCard className="h-4 w-4 text-slate-400" />
-                  Planes y precios
-                </button>
+                  <LifeBuoy className="h-4 w-4 text-emerald-600/80 group-hover:text-emerald-600 transition-colors shrink-0" />
+                  <span className="truncate">Soporte</span>
+                  <ArrowUpRight className="h-3 w-3 ml-auto text-slate-400 group-hover:text-emerald-600 transition-colors shrink-0" />
+                </a>
               </div>
             )}
           </>
@@ -278,7 +296,8 @@ export function AppShell({
             type="button"
             onClick={handleLogout}
             title="Cerrar sesión"
-            className="rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+            aria-label="Cerrar sesión"
+            className="rounded-lg p-1.5 text-rose-500 hover:bg-rose-50 hover:text-rose-600 transition-colors cursor-pointer"
           >
             <LogOut className="h-4 w-4" />
           </button>
@@ -300,21 +319,62 @@ export function AppShell({
 
   return (
     <div className="fixed inset-0 flex overflow-hidden bg-slate-50">
-      <aside className="hidden lg:block w-60 shrink-0 h-full">
-        {sidebarContent}
+      {/* Sidebar Desktop con transición suave al esconderse/mostrarse */}
+      <aside
+        className={cn(
+          "hidden lg:block shrink-0 h-full overflow-hidden transition-[width] duration-300 ease-in-out",
+          desktopCollapsed ? "w-0" : "w-60"
+        )}
+      >
+        <div
+          className={cn(
+            "w-60 h-full transition-all duration-300 ease-in-out",
+            desktopCollapsed ? "-translate-x-full opacity-0" : "translate-x-0 opacity-100"
+          )}
+        >
+          {sidebarContent}
+        </div>
       </aside>
 
-      {mobileOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex">
-          <div
-            className="fixed inset-0 bg-slate-900/40"
-            onClick={() => setMobileOpen(false)}
-          />
-          <div className="relative z-10 w-64 max-w-[80vw] h-full">
-            {sidebarContent}
-          </div>
-        </div>
+      {/* Botón flotante para reabrir el menú en PC cuando NO hay banner superior */}
+      {!showTrialBanner && (
+        <button
+          type="button"
+          onClick={() => setDesktopCollapsed(false)}
+          aria-label="Mostrar menú lateral"
+          title="Mostrar menú"
+          className={cn(
+            "hidden lg:inline-flex fixed top-3 left-3 z-40 h-9 w-9 items-center justify-center rounded-lg border border-slate-200/90 bg-white/95 text-slate-600 shadow-sm backdrop-blur-xs hover:bg-slate-50 hover:text-slate-900 transition-all duration-300 ease-in-out cursor-pointer active:scale-95",
+            desktopCollapsed
+              ? "opacity-100 translate-x-0 pointer-events-auto"
+              : "opacity-0 -translate-x-3 pointer-events-none"
+          )}
+        >
+          <PanelLeftOpen className="h-4 w-4" />
+        </button>
       )}
+
+      {/* Drawer Móvil con suavizado al abrir y cerrar */}
+      <div
+        className={cn(
+          "fixed inset-0 z-50 lg:hidden flex transition-opacity duration-300 ease-in-out",
+          mobileOpen ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"
+        )}
+        aria-hidden={!mobileOpen}
+      >
+        <div
+          className="fixed inset-0 bg-slate-900/40 backdrop-blur-[1px]"
+          onClick={() => setMobileOpen(false)}
+        />
+        <div
+          className={cn(
+            "relative z-10 w-64 max-w-[80vw] h-full transition-transform duration-300 ease-in-out",
+            mobileOpen ? "translate-x-0" : "-translate-x-full"
+          )}
+        >
+          {sidebarContent}
+        </div>
+      </div>
 
       <div className="flex flex-1 flex-col min-w-0 h-full overflow-hidden">
         <header className="lg:hidden flex h-14 shrink-0 items-center justify-between border-b border-slate-200 bg-white px-3">
@@ -341,7 +401,7 @@ export function AppShell({
         </header>
 
         {/* Banner de Prueba Gratuita (plan FREE) */}
-        {trialInfo && trialInfo.plan === "FREE" && trialInfo.planExpiresAt && (() => {
+        {showTrialBanner && trialInfo?.planExpiresAt && (() => {
           const msLeft = new Date(trialInfo.planExpiresAt).getTime() - Date.now();
           const daysLeft = Math.ceil(msLeft / (1000 * 60 * 60 * 24));
           const expired = msLeft <= 0;
@@ -355,13 +415,18 @@ export function AppShell({
                   : "bg-blue-50/80 border-blue-100 text-slate-900"
               )}
             >
-              <div className="flex items-start sm:items-center gap-2 font-medium min-w-0">
-                <Sparkles
-                  className={cn(
-                    "h-3.5 w-3.5 shrink-0 mt-0.5 sm:mt-0",
-                    expired ? "text-rose-600" : "text-blue-600"
-                  )}
-                />
+              <div className="flex items-center gap-2 font-medium min-w-0">
+                {desktopCollapsed && (
+                  <button
+                    type="button"
+                    onClick={() => setDesktopCollapsed(false)}
+                    aria-label="Mostrar menú lateral"
+                    title="Mostrar menú"
+                    className="hidden lg:inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200/80 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-all duration-200 cursor-pointer shrink-0 active:scale-95"
+                  >
+                    <PanelLeftOpen className="h-3.5 w-3.5" />
+                  </button>
+                )}
                 {expired ? (
                   <span className="leading-snug">
                     Tu prueba gratuita de 7 días ha vencido — Activa tu plan para reactivar el asistente IA
@@ -385,7 +450,14 @@ export function AppShell({
           );
         })()}
 
-        <main className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">{children}</main>
+        <main
+          className={cn(
+            "flex-1 min-h-0 overflow-y-auto overflow-x-hidden transition-[padding] duration-300 ease-in-out",
+            desktopCollapsed && !showTrialBanner && "lg:pl-12"
+          )}
+        >
+          {children}
+        </main>
       </div>
 
       {plansOpen && (

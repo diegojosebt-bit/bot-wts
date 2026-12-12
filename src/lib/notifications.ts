@@ -13,12 +13,20 @@ async function sendAndLogSystemWhatsApp(
   workspaceId: string,
   contactId: string,
   phone: string,
-  text: string
+  text: string,
+  options?: { allowAppointmentReminder?: boolean }
 ): Promise<boolean> {
-  const result = await sendWorkspaceWhatsAppText(workspaceId, phone, text);
+  const result = await sendWorkspaceWhatsAppText(workspaceId, phone, text, {
+    allowAppointmentReminder: options?.allowAppointmentReminder,
+  });
   if (!result.sent) return false;
 
-  const now = new Date();
+  const now = result.sentAt ?? new Date();
+  const storedWaMessageId =
+    result.waMessageIds && result.waMessageIds.length > 0
+      ? result.waMessageIds.join(",")
+      : (result.waMessageId ?? null);
+
   let conversation = await prisma.conversation.findFirst({
     where: { workspaceId, contactId },
   });
@@ -31,6 +39,7 @@ async function sendAndLogSystemWhatsApp(
         whatsappWaId: phone,
         status: "OPEN",
         aiEnabled: true,
+        lastBotReplyAt: now,
         lastMessageAt: now,
         lastMessagePreview: text.slice(0, 140),
       },
@@ -39,6 +48,7 @@ async function sendAndLogSystemWhatsApp(
     conversation = await prisma.conversation.update({
       where: { id: conversation.id },
       data: {
+        lastBotReplyAt: now,
         lastMessageAt: now,
         lastMessagePreview: text.slice(0, 140),
       },
@@ -49,7 +59,7 @@ async function sendAndLogSystemWhatsApp(
     data: {
       workspaceId,
       conversationId: conversation.id,
-      waMessageId: result.waMessageId ?? null,
+      waMessageId: storedWaMessageId,
       direction: "OUTBOUND",
       senderType: "AI",
       content: text,
@@ -111,22 +121,27 @@ export async function runAllWorkspacesReminders(): Promise<{
   checkedWorkspaces: number;
   remindersSent: number;
 }> {
+  const now = new Date();
   const workspaces = await prisma.workspace.findMany({
-    where: { active: true, whatsappConnected: true },
+    where: {
+      active: true,
+      whatsappConnected: true,
+      OR: [{ planExpiresAt: null }, { planExpiresAt: { gt: now } }],
+    },
     include: { businessSettings: true },
   });
 
-  const now = new Date();
   let remindersSent = 0;
 
   for (const ws of workspaces) {
     const business = ws.businessSettings;
     if (!business?.reminderEnabled) continue;
 
-    // Evaluar fecha y hora local según la zona horaria individual de cada negocio
+    // Evaluar fecha y hora local según la zona horaria individual de cada negocio (ventana amplia hasta 20:00)
     const tz = business.timezone || DEFAULT_TIMEZONE;
     const nowZoned = toZonedTime(now, tz);
-    if (nowZoned.getHours() < business.reminderHour) continue;
+    const localHour = nowZoned.getHours();
+    if (localHour < business.reminderHour || localHour > 20) continue;
 
     const tomorrow = new Date(nowZoned);
     tomorrow.setDate(tomorrow.getDate() + 1);
@@ -165,7 +180,8 @@ export async function runAllWorkspacesReminders(): Promise<{
         ws.id,
         appt.contactId,
         appt.contact.phone,
-        text
+        text,
+        { allowAppointmentReminder: true }
       );
       if (ok) {
         await prisma.appointment.update({

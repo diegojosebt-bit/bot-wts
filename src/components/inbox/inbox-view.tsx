@@ -433,7 +433,7 @@ export function InboxView({
               onChange={(e) => setSearch(e.target.value)}
             />
           </div>
-          <div className="flex flex-wrap gap-1">
+          <div className="grid grid-cols-3 gap-1.5">
             {FILTERS.map((f) => {
               const count = counts[f.id];
               const active = filter === f.id;
@@ -443,19 +443,19 @@ export function InboxView({
                   type="button"
                   onClick={() => setFilter(f.id)}
                   className={cn(
-                    "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer",
+                    "inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-medium transition-all duration-150 cursor-pointer min-w-0",
                     active
-                      ? "bg-indigo-600 text-white"
+                      ? "bg-[#2563EB] text-white shadow-xs"
                       : f.id === "attention" && count > 0
-                        ? "bg-rose-50 text-rose-700 hover:bg-rose-100"
-                        : "bg-slate-100 text-slate-600 hover:bg-slate-200/70"
+                        ? "bg-rose-50 text-rose-700 hover:bg-rose-100 ring-1 ring-inset ring-rose-200/80"
+                        : "bg-slate-100/90 text-slate-600 hover:bg-slate-200/70"
                   )}
                 >
-                  {f.label}
+                  <span className="truncate">{f.label}</span>
                   {count > 0 && (
                     <span
                       className={cn(
-                        "rounded-full px-1 text-[10px]",
+                        "rounded-full px-1.5 py-0.2 text-[10px] tabular-nums shrink-0",
                         active ? "bg-white/20 text-white" : "bg-white text-slate-700"
                       )}
                     >
