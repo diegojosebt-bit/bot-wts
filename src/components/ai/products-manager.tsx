@@ -850,7 +850,7 @@ export function ProductsManager({
                     value={stockQty}
                     onChange={(e) => setStockQty(e.target.value)}
                     onKeyDown={handleQuickKeyDown}
-                    placeholder="Ilimitado"
+                    placeholder="Cantidad"
                     aria-label="Cantidad en stock"
                     className="h-9 bg-white text-xs tabular-nums border-slate-200/80"
                   />
@@ -1173,7 +1173,7 @@ export function ProductsManager({
                                   setEditingCell(null);
                                 }
                               }}
-                              placeholder="Ilimitado"
+                              placeholder="Cantidad"
                               className="h-7 w-20 text-xs text-center tabular-nums bg-white"
                             />
                           </div>
