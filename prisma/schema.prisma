@@ -408,3 +408,11 @@ model Product {
   @@index([workspaceId, isActive])
   @@index([workspaceId, externalSku])
 }
+
+model TrialHistory {
+  id          String   @id @default(cuid())
+  email       String?  @unique
+  phone       String?  @unique
+  workspaceId String?
+  claimedAt   DateTime @default(now())
+}

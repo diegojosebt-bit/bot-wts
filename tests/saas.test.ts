@@ -46,6 +46,10 @@ import {
   verifyCatalogSyncSecret,
 } from "@/lib/catalog-sync";
 import {
+  normalizePhone as normalizeWebHubPhone,
+  verifyWebHubWebhookSecret,
+} from "@/lib/web-hub";
+import {
   buildEvolutionInstanceName,
   buildQrImageSrc,
   extractEvolutionMessageContent,
@@ -842,5 +846,41 @@ describe("15. Products / Inventory Module & Hybrid AI Catalog", () => {
     process.env.CATALOG_SYNC_SECRET = prev;
 
     expect(normalizeCatalogSyncSlug("  Mariche Móvil 2026! ")).toBe("mariche-movil-2026");
+  });
+});
+
+describe("16. WEB-HUB Bidirectional Sync & TrialHistory Anti-Abuse", () => {
+  it("normalizes phones for TrialHistory and verifies WEB_HUB_WEBHOOK_SECRET with timingSafeEqual", () => {
+    expect(normalizeWebHubPhone("0412-123-4567")).toBe("584121234567");
+    expect(normalizeWebHubPhone("4121234567")).toBe("584121234567");
+    expect(normalizeWebHubPhone("+58 424 176 5136")).toBe("584241765136");
+
+    const prev = process.env.WEB_HUB_WEBHOOK_SECRET;
+    process.env.WEB_HUB_WEBHOOK_SECRET = "web-hub-secret-2026";
+    expect(verifyWebHubWebhookSecret("web-hub-secret-2026")).toBe(true);
+    expect(verifyWebHubWebhookSecret("wrong-secret")).toBe(false);
+    expect(verifyWebHubWebhookSecret(null)).toBe(false);
+    process.env.WEB_HUB_WEBHOOK_SECRET = prev;
+  });
+
+  it("keeps TrialHistory independent of Workspace cascade and hooks register + evolution + web-hub", () => {
+    const schemaSrc = fs.readFileSync(path.join(process.cwd(), "prisma/schema.prisma"), "utf8");
+    expect(schemaSrc).toContain("model TrialHistory {");
+
+    const registerSrc = fs.readFileSync(
+      path.join(process.cwd(), "src/app/api/auth/register/route.ts"),
+      "utf8"
+    );
+    expect(registerSrc).toContain("trialHistory");
+    expect(registerSrc).toContain("syncWorkspaceToWebHub");
+
+    const webHubWebhookSrc = fs.readFileSync(
+      path.join(process.cwd(), "src/app/api/webhooks/web-hub/route.ts"),
+      "utf8"
+    );
+    expect(webHubWebhookSrc).toContain("verifyWebHubWebhookSecret");
+    expect(webHubWebhookSrc).toContain("subscription.updated");
+    expect(webHubWebhookSrc).toContain("subscription.paused");
+    expect(webHubWebhookSrc).toContain("subscription.deleted");
   });
 });

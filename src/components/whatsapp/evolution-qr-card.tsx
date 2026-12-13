@@ -31,6 +31,8 @@ interface EvolutionStatusResponse {
   qrCodeBase64: string | null;
   qrCode: string | null;
   dailyOutboundCount: number;
+  code?: string;
+  error?: string;
 }
 
 const QR_REFRESH_SECONDS = 35;
@@ -59,6 +61,17 @@ export function EvolutionQrCard({ onConnected }: { onConnected?: () => void }) {
         if (!res.ok) return;
         const data = (await res.json()) as EvolutionStatusResponse;
         setStatus(data);
+
+        if (data.code === "TRIAL_PHONE_ALREADY_USED") {
+          setQrImageSrc(null);
+          setWaitingForQr(false);
+          wasConnectedRef.current = false;
+          toast.error(
+            data.error ||
+              "Este número de WhatsApp ya utilizó su prueba gratuita de 7 días. Activa un plan para continuar."
+          );
+          return;
+        }
 
         const nextQrSrc = buildQrImageSrc(data.qrCodeBase64, data.qrCode);
         if (nextQrSrc) {

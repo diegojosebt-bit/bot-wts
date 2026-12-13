@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireWorkspaceSession } from "@/lib/auth";
+import { enforceTrialPhoneProtection } from "@/lib/web-hub";
 import {
   buildEvolutionInstanceName,
   createEvolutionInstanceOnServer,
@@ -134,6 +135,27 @@ export async function GET(request: Request) {
           } else if (details.phone && details.phone !== workspace.connectedPhone) {
             // Cambió el número y no trajo profileName: limpiar el nombre del número anterior
             connectedProfileName = null;
+          }
+
+          // Validación anti-abuso de prueba gratis por número de WhatsApp
+          if (connectedPhone) {
+            const trialCheck = await enforceTrialPhoneProtection(workspace.id, connectedPhone);
+            if (!trialCheck.allowed) {
+              return NextResponse.json({
+                configured: evolutionConfigured,
+                connectionType: workspace.connectionType,
+                instanceName,
+                connected: false,
+                qrStatus: "disconnected",
+                connectedPhone: null,
+                connectedProfileName: null,
+                qrCodeBase64: null,
+                qrCode: null,
+                dailyOutboundCount: workspace.dailyOutboundCount,
+                code: trialCheck.code,
+                error: trialCheck.message,
+              });
+            }
           }
         } else if (rawState === "connecting") {
           qrStatus = "connecting";

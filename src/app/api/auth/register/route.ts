@@ -1,9 +1,10 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { createUserSessionAndEnforceLimit, setSessionCookie } from "@/lib/auth";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import { createWorkspaceWithOwner } from "@/lib/workspace-bootstrap";
+import { syncWorkspaceToWebHub } from "@/lib/web-hub";
 import type { UserRole, WorkspaceIndustry } from "@/lib/constants";
 
 const registerSchema = z.object({
@@ -105,6 +106,30 @@ export async function POST(request: Request) {
       ownerPhone: parsed.data.ownerPhone,
     });
 
+    // Control permanente anti-abuso de prueba gratis por correo (TrialHistory nunca se borra)
+    let effectivePlanExpiresAt = workspace.planExpiresAt;
+    const existingTrial = await prisma.trialHistory.findUnique({
+      where: { email },
+      select: { id: true },
+    });
+
+    if (existingTrial) {
+      effectivePlanExpiresAt = new Date();
+      await prisma.workspace.update({
+        where: { id: workspace.id },
+        data: { planExpiresAt: effectivePlanExpiresAt },
+      });
+    } else {
+      await prisma.trialHistory.create({
+        data: { email, workspaceId: workspace.id },
+      });
+    }
+
+    // Sincronización no bloqueante hacia WEB-HUB
+    after(async () => {
+      await syncWorkspaceToWebHub(workspace.id, "workspace.created");
+    });
+
     const sessionId = await createUserSessionAndEnforceLimit({
       userId: user.id,
       workspaceId: workspace.id,
@@ -123,7 +148,7 @@ export async function POST(request: Request) {
       workspaceIndustry: workspace.industry as WorkspaceIndustry,
       onboardingCompleted: false,
       plan: workspace.plan,
-      planExpiresAt: workspace.planExpiresAt ? workspace.planExpiresAt.toISOString() : null,
+      planExpiresAt: effectivePlanExpiresAt ? effectivePlanExpiresAt.toISOString() : null,
       sessionId,
     };
 

@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { processInboundWebhookForAi } from "@/lib/ai-engine";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { normalizePhone } from "@/lib/utils";
+import { enforceTrialPhoneProtection } from "@/lib/web-hub";
 import {
   extractEvolutionMessageContent,
   extractPhoneFromJid,
@@ -222,6 +223,18 @@ export async function POST(request: Request) {
             if (!resolvedProfileName && details.profileName) {
               resolvedProfileName = details.profileName;
             }
+          }
+        }
+
+        // Validación anti-abuso de prueba gratis por número de WhatsApp antes de marcar como conectado
+        if (resolvedPhone) {
+          const trialCheck = await enforceTrialPhoneProtection(workspace.id, resolvedPhone);
+          if (!trialCheck.allowed) {
+            return NextResponse.json({
+              received: true,
+              blocked: trialCheck.code,
+              error: trialCheck.message,
+            });
           }
         }
 
