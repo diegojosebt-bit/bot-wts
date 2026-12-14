@@ -14,6 +14,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { BotWtsLogo } from "@/components/brand/bot-wts-icon";
+import { AuthAmbientIcons } from "@/components/auth/AuthAmbientIcons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -76,7 +77,7 @@ function ResetPasswordForm() {
   }
 
   return (
-    <Card className="border-slate-200 shadow-sm">
+    <Card className="bg-white border-slate-200/90 rounded-2xl shadow-[0_24px_60px_rgba(0,0,0,0.45)]">
       <CardHeader className="pb-4">
         <CardTitle className="text-base flex items-center gap-2">
           <ShieldCheck className="h-4 w-4 text-[#2563EB]" />
@@ -95,7 +96,7 @@ function ResetPasswordForm() {
             </div>
             <Link
               href="/login"
-              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#2563EB] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#1A5FAD] transition-colors"
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#3B4DF8] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#3142E0] transition-colors"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               Ir a iniciar sesión
@@ -112,7 +113,7 @@ function ResetPasswordForm() {
             </div>
             <Link
               href="/login"
-              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#2563EB] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#1A5FAD] transition-colors"
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#3B4DF8] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#3142E0] transition-colors"
             >
               Iniciar sesión ahora
             </Link>
@@ -208,7 +209,7 @@ function ResetPasswordForm() {
 
             <Button
               type="submit"
-              className="w-full h-11 sm:h-10"
+              className="w-full h-11 sm:h-10 bg-[#3B4DF8] hover:bg-[#3142E0] text-white"
               disabled={!canSubmit || loading}
             >
               {loading ? (
@@ -239,36 +240,59 @@ function ResetPasswordForm() {
 
 export default function RestablecerClavePage() {
   return (
-    <div className="min-h-screen flex items-center justify-center bg-slate-50 px-4 py-12">
-      <div className="w-full max-w-md space-y-6">
-        <div className="flex flex-col items-center text-center space-y-2">
-          <BotWtsLogo size={48} className="shadow-sm rounded-2xl" />
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            {BRAND_NAME}
-          </h1>
-          <p className="text-sm text-slate-500">
-            Recuperación segura de acceso ·{" "}
+    <div
+      className="relative min-h-screen w-full flex flex-col items-center justify-center px-4 py-8 overflow-hidden"
+      style={{
+        backgroundColor: "#06070A",
+        backgroundImage:
+          "radial-gradient(120% 75% at 50% 105%, rgba(59, 77, 248, 0.78) 0%, rgba(37, 99, 235, 0.28) 42%, #06070A 82%)",
+      }}
+    >
+      <AuthAmbientIcons accentHex="#3B4DF8" />
+
+      <div className="relative z-10 w-full flex flex-col items-center">
+        <div className="w-full max-w-md space-y-6">
+          <div className="flex flex-col items-center text-center space-y-2">
+            <BotWtsLogo size={48} className="shadow-sm rounded-2xl" />
+            <h1 className="text-2xl font-bold tracking-tight text-white">
+              {BRAND_NAME}
+            </h1>
+            <p className="text-sm text-slate-400">
+              Recuperación segura de acceso ·{" "}
+              <a
+                href={PARENT_BRAND_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="font-medium text-[#7C8BFF] hover:underline"
+              >
+                {PARENT_BRAND}
+              </a>
+            </p>
+          </div>
+
+          <Suspense
+            fallback={
+              <Card className="p-8 bg-white border-slate-200/90 rounded-2xl flex items-center justify-center text-xs text-slate-400 gap-2">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Cargando formulario...
+              </Card>
+            }
+          >
+            <ResetPasswordForm />
+          </Suspense>
+
+          <p className="text-center text-xs text-slate-400">
+            Micro-app SaaS de{" "}
             <a
               href={PARENT_BRAND_URL}
               target="_blank"
               rel="noreferrer"
-              className="font-medium text-[#2563EB] hover:underline"
+              className="text-[#7C8BFF] hover:underline"
             >
               {PARENT_BRAND}
             </a>
           </p>
         </div>
-
-        <Suspense
-          fallback={
-            <Card className="p-8 flex items-center justify-center text-xs text-slate-400 gap-2">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              Cargando formulario...
-            </Card>
-          }
-        >
-          <ResetPasswordForm />
-        </Suspense>
       </div>
     </div>
   );

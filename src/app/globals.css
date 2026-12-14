@@ -24,16 +24,18 @@
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
 }
 
-* {
-  border-color: var(--color-border);
-}
+@layer base {
+  * {
+    border-color: var(--color-border);
+  }
 
-html,
-body {
-  background-color: var(--color-background);
-  color: var(--color-foreground);
-  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
-  -webkit-font-smoothing: antialiased;
+  html,
+  body {
+    background-color: var(--color-background);
+    color: var(--color-foreground);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+  }
 }
 
 /* Custom subtle scrollbars */
@@ -50,4 +52,128 @@ body {
 }
 ::-webkit-scrollbar-thumb:hover {
   background: #94a3b8;
+}
+
+
+@keyframes authIconDrift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(var(--icon-rot, 0deg));
+  }
+  33% {
+    transform: translate3d(var(--dx1, 8px), var(--dy1, -10px), 0) rotate(calc(var(--icon-rot, 0deg) + 8deg));
+  }
+  66% {
+    transform: translate3d(var(--dx2, -8px), var(--dy2, 8px), 0) rotate(calc(var(--icon-rot, 0deg) - 6deg));
+  }
+}
+
+@keyframes dialogOverlayIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes dialogOverlayOut {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes dialogContentIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes dialogContentOut {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.96);
+  }
+}
+
+@keyframes authCardEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes authCardExit {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0) scale(0.99);
+  }
+}
+
+.dialog-overlay[data-state="open"] {
+  animation: dialogOverlayIn 160ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.dialog-overlay[data-state="closed"] {
+  animation: dialogOverlayOut 130ms ease-in forwards;
+}
+
+.dialog-content[data-state="open"] {
+  animation: dialogContentIn 180ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.dialog-content[data-state="closed"] {
+  animation: dialogContentOut 130ms ease-in forwards;
+}
+
+.auth-card-enter {
+  animation: authCardEnter 140ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.auth-card-exit {
+  animation: authCardExit 80ms ease-in forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-ambient-icon,
+  .dialog-overlay,
+  .dialog-content,
+  .auth-card-enter,
+  .auth-card-exit {
+    animation: none !important;
+  }
+}
+
+/* Evita el fondo blanco/amarillo del autorrelleno del navegador en inputs oscuros */
+.auth-dark-input {
+  color-scheme: dark;
+}
+.auth-dark-input:-webkit-autofill,
+.auth-dark-input:-webkit-autofill:hover,
+.auth-dark-input:-webkit-autofill:focus,
+.auth-dark-input:-webkit-autofill:active {
+  -webkit-box-shadow: 0 0 0 1000px #181c24 inset !important;
+  box-shadow: 0 0 0 1000px #181c24 inset !important;
+  -webkit-text-fill-color: #ffffff !important;
+  caret-color: #ffffff !important;
+  transition: background-color 5000s ease-in-out 0s;
 }
